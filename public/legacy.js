@@ -1052,10 +1052,24 @@ window.initCourseFlix = async function() {
                 }
             }
 
+            const isCourseIgnored = course.isIgnored === true || course.isIgnored === 'true';
+
+            // If the entire course is marked ignored, its active total duration, remaining duration,
+            // and video count are 0.
+            if (isCourseIgnored) {
+                const res = { completed: 0, total: 0, percentage: 0, remainingDuration: 0, totalDuration: 0 };
+                course.stats = res;
+                courseProgressCache.set(cId, res);
+                course.subCourseStats = {};
+                if (targetSubfolder) {
+                    return res;
+                }
+                return res;
+            }
+
             if (!course.lectures || course.lectures.length === 0) {
-                const isCourseIgnored = course.isIgnored === true || course.isIgnored === 'true';
-                const totalDur = isCourseIgnored ? 0 : (course.totalDuration || 0);
-                const res = { completed: 0, total: isCourseIgnored ? 0 : (course.videoCount || 0), percentage: 0, remainingDuration: totalDur, totalDuration: totalDur };
+                const totalDur = course.totalDuration || 0;
+                const res = { completed: 0, total: (course.videoCount || 0), percentage: 0, remainingDuration: totalDur, totalDuration: totalDur };
                 if (!targetSubfolder) {
                     course.stats = res;
                     courseProgressCache.set(cId, res);
@@ -1095,13 +1109,16 @@ window.initCourseFlix = async function() {
             for (let i = 0; i < len; i++) {
                 const lecture = lecs[i];
                 let isSubfolderIgnored = false;
-                if (hasIgnoredSubs && lecture.chapter) {
+                if (hasIgnoredSubs) {
+                    const lectureChapter = (lecture.chapter || 'Main Content').trim().toLowerCase();
                     for (const sub in course.subCourseData) {
                          const subItem = course.subCourseData[sub];
-                         if ((subItem?.isIgnored === true || subItem?.isIgnored === 'true') && 
-                             (lecture.chapter === sub || lecture.chapter.startsWith(sub + '/'))) {
-                              isSubfolderIgnored = true;
-                              break;
+                         if (subItem && (subItem.isIgnored === true || subItem.isIgnored === 'true')) {
+                             const normSub = String(sub).trim().toLowerCase();
+                             if (lectureChapter === normSub || lectureChapter.startsWith(normSub + '/')) {
+                                 isSubfolderIgnored = true;
+                                 break;
+                             }
                          }
                     }
                 }
@@ -1131,11 +1148,13 @@ window.initCourseFlix = async function() {
                             subCourseStatsMap[subPath] = { total: 0, completed: 0, totalDuration: 0, timeCompleted: 0 };
                         }
                         const subSt = subCourseStatsMap[subPath];
-                        subSt.total++;
-                        subSt.totalDuration += dur;
-                        if (isLecCompleted) {
-                            subSt.completed++;
-                            subSt.timeCompleted += dur;
+                        if (!isSubfolderIgnored) {
+                            subSt.total++;
+                            subSt.totalDuration += dur;
+                            if (isLecCompleted) {
+                                subSt.completed++;
+                                subSt.timeCompleted += dur;
+                            }
                         }
                     }
                 }
@@ -1155,16 +1174,28 @@ window.initCourseFlix = async function() {
             // Finalize subCourseStats
             course.subCourseStats = {};
             for (const subPath in subCourseStatsMap) {
-                const s = subCourseStatsMap[subPath];
-                const subRem = Math.max(0, s.totalDuration - s.timeCompleted);
-                const subPct = s.total > 0 ? (s.completed / s.total) * 100 : 0;
-                course.subCourseStats[subPath] = {
-                    total: s.total,
-                    completed: s.completed,
-                    percentage: subPct,
-                    totalDuration: s.totalDuration,
-                    remainingDuration: subRem
-                };
+                const subData = course.subCourseData?.[subPath];
+                const isThisSubIgnored = subData && (subData.isIgnored === true || subData.isIgnored === 'true');
+                if (isThisSubIgnored) {
+                    course.subCourseStats[subPath] = {
+                        total: 0,
+                        completed: 0,
+                        percentage: 0,
+                        totalDuration: 0,
+                        remainingDuration: 0
+                    };
+                } else {
+                    const s = subCourseStatsMap[subPath];
+                    const subRem = Math.max(0, s.totalDuration - s.timeCompleted);
+                    const subPct = s.total > 0 ? (s.completed / s.total) * 100 : 0;
+                    course.subCourseStats[subPath] = {
+                        total: s.total,
+                        completed: s.completed,
+                        percentage: subPct,
+                        totalDuration: s.totalDuration,
+                        remainingDuration: subRem
+                    };
+                }
             }
 
             course.stats = courseResult;
@@ -2764,9 +2795,28 @@ window.initCourseFlix = async function() {
                 lectures = currentCalendarLectures;
             } else {
                 if (!currentCourse) return;
-                lectures = currentCourse.lectures || [];
-                if (subfolder) {
-                    lectures = lectures.filter(l => l.chapter === subfolder || l.chapter.startsWith(subfolder + '/'));
+                const isCourseIgnored = currentCourse.isIgnored === true || currentCourse.isIgnored === 'true';
+                if (isCourseIgnored) {
+                    lectures = [];
+                } else {
+                    lectures = currentCourse.lectures || [];
+                    if (subfolder) {
+                        lectures = lectures.filter(l => l.chapter === subfolder || l.chapter.startsWith(subfolder + '/'));
+                    }
+                    if (currentCourse.subCourseData) {
+                        lectures = lectures.filter(lecture => {
+                            const ch = (lecture.chapter || '').trim().toLowerCase();
+                            for (const [subKey, subData] of Object.entries(currentCourse.subCourseData)) {
+                                if (subData && (subData.isIgnored === true || subData.isIgnored === 'true')) {
+                                    const normKey = subKey.trim().toLowerCase();
+                                    if (ch === normKey || ch.startsWith(normKey + '/')) {
+                                        return false;
+                                    }
+                                }
+                            }
+                            return true;
+                        });
+                    }
                 }
             }
 
@@ -10340,6 +10390,7 @@ window.initCourseFlix = async function() {
                             invalidateCourseProgressCache(course.id);
                         }
                         delete course.stats;
+                        delete course.subCourseStats;
                         calculateCourseProgress(course, true);
                         try {
                             await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = resolve);

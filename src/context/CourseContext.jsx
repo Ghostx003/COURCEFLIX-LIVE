@@ -15,7 +15,7 @@ import {
     updateCourseTitle as serviceUpdateCourseTitle,
     updateCourseFaculty as serviceUpdateCourseFaculty
 } from '../services/courseService.js';
-import { calculateCourseProgress, loadAllProgress } from '../services/progressService.js';
+import { calculateCourseProgress, loadAllProgress, invalidateCourseProgressCache } from '../services/progressService.js';
 
 const CourseContext = createContext(null);
 
@@ -161,18 +161,26 @@ export function CourseProvider({ children }) {
     }, []);
 
     const toggleCourseIgnored = useCallback(async (courseId, isIgnored, subfolder = null) => {
+        // 0. Invalidate progress calculation caches immediately
+        invalidateCourseProgressCache(courseId);
+        if (typeof window !== 'undefined' && typeof window.invalidateCourseProgressCache === 'function') {
+            window.invalidateCourseProgressCache(courseId);
+        }
+
         // 1. Optimistic immediate state update so UI responds instantly on first click
         setCourses(prev => prev.map(c => {
             if (String(c.id) !== String(courseId)) return c;
+            let updated;
             if (subfolder) {
                 const subData = { ...(c.subCourseData || {}) };
                 subData[subfolder] = { ...(subData[subfolder] || {}), isIgnored: !!isIgnored };
-                const updated = { ...c, subCourseData: subData };
-                delete updated.stats;
-                return updated;
+                updated = { ...c, subCourseData: subData };
+            } else {
+                updated = { ...c, isIgnored: !!isIgnored };
             }
-            const updated = { ...c, isIgnored: !!isIgnored };
             delete updated.stats;
+            delete updated.subCourseStats;
+            calculateCourseProgress(updated, true);
             return updated;
         }));
 
@@ -189,12 +197,19 @@ export function CourseProvider({ children }) {
                     target.isIgnored = !!isIgnored;
                 }
                 delete target.stats;
+                delete target.subCourseStats;
+                calculateCourseProgress(target, true);
             }
         }
 
         // 3. Immediately update time left display
         if (typeof window.updateTotalTimeLeftDisplay === 'function') {
             window.updateTotalTimeLeftDisplay();
+        }
+
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
+            window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
         }
 
         // 4. Persist to IndexedDB in background

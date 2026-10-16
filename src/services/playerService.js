@@ -62,9 +62,28 @@ Object.defineProperties(globalThis, {
                 lectures = currentCalendarLectures;
             } else {
                 if (!currentCourse) return;
-                lectures = currentCourse.lectures || [];
-                if (subfolder) {
-                    lectures = lectures.filter(l => l.chapter === subfolder || l.chapter.startsWith(subfolder + '/'));
+                const isCourseIgnored = currentCourse.isIgnored === true || currentCourse.isIgnored === 'true';
+                if (isCourseIgnored) {
+                    lectures = [];
+                } else {
+                    lectures = currentCourse.lectures || [];
+                    if (subfolder) {
+                        lectures = lectures.filter(l => l.chapter === subfolder || l.chapter.startsWith(subfolder + '/'));
+                    }
+                    if (currentCourse.subCourseData) {
+                        lectures = lectures.filter(lecture => {
+                            const ch = (lecture.chapter || '').trim().toLowerCase();
+                            for (const [subKey, subData] of Object.entries(currentCourse.subCourseData)) {
+                                if (subData && (subData.isIgnored === true || subData.isIgnored === 'true')) {
+                                    const normKey = subKey.trim().toLowerCase();
+                                    if (ch === normKey || ch.startsWith(normKey + '/')) {
+                                        return false;
+                                    }
+                                }
+                            }
+                            return true;
+                        });
+                    }
                 }
             }
 

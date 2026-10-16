@@ -12,7 +12,7 @@ import {
 import { deleteHistoryForSubfolder } from '../db/historyRepository.js';
 import { parseCourseId } from '../db/database.js';
 import { scanDirectoryTree, naturalSort } from './fileSystemService.js';
-import { calculateCourseProgress } from './progressService.js';
+import { calculateCourseProgress, invalidateCourseProgressCache } from './progressService.js';
 import { showToast } from './utils.js';
 
 
@@ -297,10 +297,12 @@ export async function toggleCourseIgnored(courseId, isIgnored, subfolder = null)
         course.isIgnored = !!isIgnored;
     }
 
+    invalidateCourseProgressCache(course.id);
     if (typeof window !== 'undefined' && typeof window.invalidateCourseProgressCache === 'function') {
         window.invalidateCourseProgressCache(course.id);
     }
     delete course.stats;
+    delete course.subCourseStats;
     calculateCourseProgress(course, true);
 
     await saveCourse(course);
@@ -316,6 +318,7 @@ export async function toggleCourseIgnored(courseId, isIgnored, subfolder = null)
             window.updateTotalTimeLeftDisplay();
         }
         window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
+        window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
     }
 
     return !!isIgnored;
