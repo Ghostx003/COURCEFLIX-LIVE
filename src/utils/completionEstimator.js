@@ -28,11 +28,11 @@ export function calculateTotalProgressStats(courses = [], getCourseProgressFn = 
             ? getCourseProgressFn(course)
             : (course.stats || { totalDuration: 0, remainingDuration: 0, total: 0, completed: 0 });
 
-        const cTotalSec = prog.totalDuration || 0;
-        const cSecondsLeft = prog.remainingDuration || 0;
+        const cTotalSec = (prog.activeTotalDuration !== undefined) ? prog.activeTotalDuration : (prog.totalDuration || 0);
+        const cSecondsLeft = (prog.activeRemainingDuration !== undefined) ? prog.activeRemainingDuration : (prog.remainingDuration || 0);
         const cCompletedSec = Math.max(0, cTotalSec - cSecondsLeft);
-        const cTotalLec = prog.total || (course.videoCount || 0);
-        const cCompletedLec = prog.completed || 0;
+        const cTotalLec = (prog.activeTotal !== undefined) ? prog.activeTotal : (prog.total || (course.videoCount || 0));
+        const cCompletedLec = (prog.activeCompleted !== undefined) ? prog.activeCompleted : (prog.completed || 0);
         const cPendingLec = Math.max(0, cTotalLec - cCompletedLec);
         const cPct = cTotalLec > 0 ? Math.round((cCompletedLec / cTotalLec) * 100) : 0;
 

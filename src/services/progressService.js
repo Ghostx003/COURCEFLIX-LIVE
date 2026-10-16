@@ -165,23 +165,21 @@ export function calculateCourseProgress(course, forceRecalculate = false, target
 
     const isCourseIgnored = course.isIgnored === true || course.isIgnored === 'true';
 
-    // If the entire course is marked ignored, its active total duration, remaining duration,
-    // and video count are 0.
-    if (isCourseIgnored) {
-        const res = { completed: 0, total: 0, percentage: 0, remainingDuration: 0, totalDuration: 0 };
-        course.stats = res;
-        courseProgressCache.set(cId, res);
-        course.subCourseStats = {};
-        if (targetSubfolder) {
-            return res;
-        }
-        return res;
-    }
-
     // Default structure for empty courses
     if (!course.lectures || course.lectures.length === 0) {
         const totalDur = course.totalDuration || 0;
-        const res = { completed: 0, total: course.videoCount || 0, percentage: 0, remainingDuration: totalDur, totalDuration: totalDur };
+        const res = { 
+            completed: 0, 
+            total: course.videoCount || 0, 
+            percentage: 0, 
+            remainingDuration: totalDur, 
+            totalDuration: totalDur,
+            activeCompleted: 0,
+            activeTotal: isCourseIgnored ? 0 : (course.videoCount || 0),
+            activePercentage: 0,
+            activeRemainingDuration: isCourseIgnored ? 0 : totalDur,
+            activeTotalDuration: isCourseIgnored ? 0 : totalDur
+        };
         if (!targetSubfolder) {
             course.stats = res;
             courseProgressCache.set(cId, res);
@@ -210,8 +208,14 @@ export function calculateCourseProgress(course, forceRecalculate = false, target
         avgLectureDuration = course.totalDuration / len;
     }
 
-    let completed = 0;
-    let timeCompleted = 0;
+    // Course-wide full totals (all lectures, regardless of ignore status, for card display)
+    let fullCompleted = 0;
+    let fullTimeCompleted = 0;
+    let fullTotalDuration = 0;
+
+    // Course-wide active totals (non-ignored lectures, for global remaining time calculation)
+    let activeCompleted = 0;
+    let activeTimeCompleted = 0;
     let activeTotalLectures = 0;
     let activeTotalDuration = 0;
 
@@ -241,75 +245,104 @@ export function calculateCourseProgress(course, forceRecalculate = false, target
         const prog = getLectureProgress(actualCourseId, lecture.id);
         const isLecCompleted = !!(prog && prog.completed);
 
-        // Course-wide tally (skip ignored subfolders)
+        // Full course totals (all lectures)
+        fullTotalDuration += dur;
+        if (isLecCompleted) {
+            fullCompleted++;
+            fullTimeCompleted += dur;
+        }
+
+        // Active course totals (non-ignored lectures)
         if (!isSubfolderIgnored) {
             activeTotalLectures++;
             activeTotalDuration += dur;
             if (isLecCompleted) {
-                completed++;
-                timeCompleted += dur;
+                activeCompleted++;
+                activeTimeCompleted += dur;
             }
         }
 
-        // Subfolder tally
+        // Subfolder tally: count ALL lectures in that subfolder for card display,
+        // while tracking active non-ignored stats for global remaining time subtraction
         if (lecture.chapter) {
             const ch = lecture.chapter;
             const parts = ch.split('/');
             for (let p = 1; p <= parts.length; p++) {
                 const subPath = parts.slice(0, p).join('/');
                 if (!subCourseStatsMap[subPath]) {
-                    subCourseStatsMap[subPath] = { total: 0, completed: 0, totalDuration: 0, timeCompleted: 0 };
+                    subCourseStatsMap[subPath] = { 
+                        total: 0, 
+                        completed: 0, 
+                        totalDuration: 0, 
+                        timeCompleted: 0,
+                        activeTotal: 0,
+                        activeCompleted: 0,
+                        activeTotalDuration: 0,
+                        activeTimeCompleted: 0
+                    };
                 }
                 const subSt = subCourseStatsMap[subPath];
-                // Only count non-ignored lectures so that ignored topics/videos decrease the sum total duration
+                subSt.total++;
+                subSt.totalDuration += dur;
+                if (isLecCompleted) {
+                    subSt.completed++;
+                    subSt.timeCompleted += dur;
+                }
                 if (!isSubfolderIgnored) {
-                    subSt.total++;
-                    subSt.totalDuration += dur;
+                    subSt.activeTotal++;
+                    subSt.activeTotalDuration += dur;
                     if (isLecCompleted) {
-                        subSt.completed++;
-                        subSt.timeCompleted += dur;
+                        subSt.activeCompleted++;
+                        subSt.activeTimeCompleted += dur;
                     }
                 }
             }
         }
     }
 
-    const remainingDuration = Math.max(0, activeTotalDuration - timeCompleted);
-    const percentage = activeTotalLectures > 0 ? (completed / activeTotalLectures) * 100 : 0;
+    const fullRemainingDuration = Math.max(0, fullTotalDuration - fullTimeCompleted);
+    const fullPercentage = len > 0 ? (fullCompleted / len) * 100 : 0;
+
+    const activeRemainingDuration = Math.max(0, activeTotalDuration - activeTimeCompleted);
+    const activePercentage = activeTotalLectures > 0 ? (activeCompleted / activeTotalLectures) * 100 : 0;
 
     const courseResult = {
-        completed,
-        total: activeTotalLectures,
-        percentage,
-        remainingDuration,
-        totalDuration: activeTotalDuration
+        completed: fullCompleted,
+        total: len,
+        percentage: fullPercentage,
+        remainingDuration: fullRemainingDuration,
+        totalDuration: fullTotalDuration,
+        activeCompleted: isCourseIgnored ? 0 : activeCompleted,
+        activeTotal: isCourseIgnored ? 0 : activeTotalLectures,
+        activePercentage: isCourseIgnored ? 0 : activePercentage,
+        activeRemainingDuration: isCourseIgnored ? 0 : activeRemainingDuration,
+        activeTotalDuration: isCourseIgnored ? 0 : activeTotalDuration
     };
 
     // Finalize subCourseStats
     course.subCourseStats = {};
     for (const subPath in subCourseStatsMap) {
+        const s = subCourseStatsMap[subPath];
+        const subRem = Math.max(0, s.totalDuration - s.timeCompleted);
+        const subPct = s.total > 0 ? (s.completed / s.total) * 100 : 0;
+        const subActiveRem = Math.max(0, s.activeTotalDuration - s.activeTimeCompleted);
+        const subActivePct = s.activeTotal > 0 ? (s.activeCompleted / s.activeTotal) * 100 : 0;
         const subData = course.subCourseData?.[subPath];
-        const isThisSubIgnored = subData && (subData.isIgnored === true || subData.isIgnored === 'true');
-        if (isThisSubIgnored) {
-            course.subCourseStats[subPath] = {
-                total: 0,
-                completed: 0,
-                percentage: 0,
-                totalDuration: 0,
-                remainingDuration: 0
-            };
-        } else {
-            const s = subCourseStatsMap[subPath];
-            const subRem = Math.max(0, s.totalDuration - s.timeCompleted);
-            const subPct = s.total > 0 ? (s.completed / s.total) * 100 : 0;
-            course.subCourseStats[subPath] = {
-                total: s.total,
-                completed: s.completed,
-                percentage: subPct,
-                totalDuration: s.totalDuration,
-                remainingDuration: subRem
-            };
-        }
+        const isThisSubIgnored = !!(subData && (subData.isIgnored === true || subData.isIgnored === 'true'));
+
+        course.subCourseStats[subPath] = {
+            total: s.total,
+            completed: s.completed,
+            percentage: subPct,
+            totalDuration: s.totalDuration,
+            remainingDuration: subRem,
+            isIgnored: isThisSubIgnored,
+            activeTotal: isThisSubIgnored ? 0 : s.activeTotal,
+            activeCompleted: isThisSubIgnored ? 0 : s.activeCompleted,
+            activePercentage: isThisSubIgnored ? 0 : subActivePct,
+            activeTotalDuration: isThisSubIgnored ? 0 : s.activeTotalDuration,
+            activeRemainingDuration: isThisSubIgnored ? 0 : subActiveRem
+        };
     }
 
     course.stats = courseResult;
