@@ -105,10 +105,13 @@ Object.defineProperties(globalThis, {
                 return;
             }
             if (!course.isLinked) {
-                const handle = course.handle;
-                if (await handle.requestPermission({ mode: 'read' }) !== 'granted') { 
-                    showToast('Permission to access course files denied.', true);
-                    return; 
+                if (course.handle && typeof course.handle.requestPermission === 'function') {
+                    try {
+                        if (await course.handle.requestPermission({ mode: 'read' }) !== 'granted') { 
+                            showToast('Permission to access course files denied.', true);
+                            return; 
+                        }
+                    } catch(e) {}
                 }
                 course.isLinked = true;
             }
@@ -247,7 +250,7 @@ Object.defineProperties(globalThis, {
             if (liToPlay) await playVideo(liToPlay, resumeTime);
         }
         async function renderGoalsPlayer(courseId, lectureIdToPlay) {
-            currentCourse = (window.courses || []).find(c => c.id === parseInt(courseId));
+            currentCourse = (window.courses || []).find(c => String(c.id) === String(courseId));
             if (!currentCourse) return;
             switchView('player-view');
             document.getElementById('chapter-list').innerHTML = '<p style="text-align:center; padding: 20px;">Loading Goals playlist...</p>';
@@ -277,11 +280,11 @@ Object.defineProperties(globalThis, {
                     ch = { name: item.courseTitle, lectures: [] };
                     chaptersToDisplay.push(ch);
                 }
-                const originalCourse = (window.courses || []).find(c => c.id === parseInt(item.courseId));
+                const originalCourse = (window.courses || []).find(c => String(c.id) === String(item.courseId));
                 if (originalCourse) {
                     let fullLecture;
                     if (originalCourse.lectures) {
-                        fullLecture = originalCourse.lectures.find(l => l.id === item.lectureId.toString());
+                        fullLecture = originalCourse.lectures.find(l => String(l.id) === String(item.lectureId));
                         if (!fullLecture && typeof item.lectureId === 'number') {
                              fullLecture = originalCourse.lectures[item.lectureId];
                         }
@@ -599,11 +602,13 @@ Object.defineProperties(globalThis, {
 
         async function saveLastPlayedLecture() {
             if (currentCourse && currentLectureLi) {
-                course.lastPlayedLecture = {
+                currentCourse.lastPlayedLecture = {
                     lectureId: currentLectureLi.dataset.lectureId,
                     currentTime: videoPlayer.currentTime || 0
                 };
-                await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = resolve);
+                try {
+                    await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = resolve);
+                } catch (e) {}
             }
         }
 
@@ -614,8 +619,10 @@ Object.defineProperties(globalThis, {
             if (currentLectureLi && currentCourse) { // Save last played info before switching
                 const lastLectureId = currentLectureLi.dataset.lectureId;
                 if (lastLectureId !== liElement.dataset.lectureId) {
-                    course.lastPlayedLecture = { lectureId: lastLectureId, currentTime: videoPlayer.currentTime };
-                    await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = resolve);
+                    currentCourse.lastPlayedLecture = { lectureId: lastLectureId, currentTime: videoPlayer.currentTime };
+                    try {
+                        await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = resolve);
+                    } catch (e) {}
                 }
             }
             if (currentLectureLi) currentLectureLi.classList.remove('active');
@@ -624,16 +631,19 @@ Object.defineProperties(globalThis, {
             const lectureId = liElement.dataset.lectureId;
             
             const courseIdOverride = liElement.dataset.courseId;
-            if (courseIdOverride && (!currentCourse || parseInt(courseIdOverride) !== currentCourse.id)) {
-                currentCourse = (window.courses || []).find(c => c.id === parseInt(courseIdOverride));
+            if (courseIdOverride && (!currentCourse || String(courseIdOverride) !== String(currentCourse.id))) {
+                currentCourse = (window.courses || []).find(c => String(c.id) === String(courseIdOverride)) || currentCourse;
             }
-            
-            const lecture = currentCourse.lectures.find(l => l.id === lectureId);
+            if (!currentCourse || !Array.isArray(currentCourse.lectures)) return;
+
+            const lecture = currentCourse.lectures.find(l => String(l.id) === String(lectureId));
             if (!lecture) return;
 
             // Save current lecture as last played immediately
-            course.lastPlayedLecture = { lectureId: lectureId, currentTime: startTime || 0 };
-            new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = resolve);
+            currentCourse.lastPlayedLecture = { lectureId: lectureId, currentTime: startTime || 0 };
+            try {
+                new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = resolve);
+            } catch (e) {}
 
             updateMediaViewerToggleButton();
 
@@ -684,9 +694,23 @@ Object.defineProperties(globalThis, {
                 const controlsContainer = document.querySelector('.video-controls-container');
                 if (controlsContainer) controlsContainer.classList.remove('hidden');
 
-                const file = await lecture.handle.getFile();
-                if(videoPlayer.src) URL.revokeObjectURL(videoPlayer.src);
-                videoPlayer.src = URL.createObjectURL(file);
+                let videoSrc = null;
+                if (lecture && lecture.handle && typeof lecture.handle.getFile === 'function') {
+                    try {
+                        const file = await lecture.handle.getFile();
+                        videoSrc = URL.createObjectURL(file);
+                    } catch (e) {
+                        console.warn("[playerService] Local handle inaccessible, falling back to server stream:", e);
+                    }
+                }
+                if (!videoSrc) {
+                    videoSrc = `/api/media?courseId=${encodeURIComponent(currentCourse.id)}&lectureId=${encodeURIComponent(lecture.id)}`;
+                }
+
+                if (videoPlayer.src && videoPlayer.src.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(videoPlayer.src); } catch(e) {}
+                }
+                videoPlayer.src = videoSrc;
                 videoPlayer.load();
                 
                 // Track history
@@ -2106,14 +2130,15 @@ Object.defineProperties(globalThis, {
             const lecLi = window.currentLectureLi;
             const player = document.getElementById('video-player');
             const menu = document.getElementById('lecture-menu');
-            if (course && lecLi && player && !player.paused) {
+            const activeCourse = currentCourse || course;
+            if (activeCourse && lecLi && player && !player.paused) {
                 const lectureId = currentLectureLi.dataset.lectureId;
                 const currentTime = videoPlayer.currentTime;
-                saveLectureProgress({ courseId: course.id, lectureId: lectureId, currentTime: currentTime });
+                saveLectureProgress({ courseId: activeCourse.id, lectureId: lectureId, currentTime: currentTime });
                 // Also persist last played lecture to the course for cross-session resume
-                course.lastPlayedLecture = { lectureId, currentTime };
-                new Promise(r => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = r);
-                const state = { view: 'player-view', courseId: course.id, lectureId, currentTime, lastView: window.lastView || 'dashboard-view', sidebarCollapsed: menu ? menu.classList.contains('hidden') : false, subfolder: currentSubfolder, isGoalsPlaylist: document.getElementById('back-to-library-btn').dataset.view === 'goals' };
+                activeCourse.lastPlayedLecture = { lectureId, currentTime };
+                try { new Promise(r => getStore(STORE_NAME, 'readwrite').put(activeCourse).onsuccess = r); } catch (e) {}
+                const state = { view: 'player-view', courseId: activeCourse.id, lectureId, currentTime, lastView: window.lastView || 'dashboard-view', sidebarCollapsed: menu ? menu.classList.contains('hidden') : false, subfolder: currentSubfolder, isGoalsPlaylist: document.getElementById('back-to-library-btn').dataset.view === 'goals' };
                 sessionStorage.setItem('courseflixState', JSON.stringify(state));
             }
         }, 5000);

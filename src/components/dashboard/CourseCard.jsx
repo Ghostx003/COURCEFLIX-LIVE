@@ -31,7 +31,13 @@ export default function CourseCard({
     const facultyInputRef = useRef(null);
 
     // Calculate or retrieve progress stats for this course
-    const progress = (progressMap && progressMap.get(course.id)) || course.stats || calculateCourseProgress(course);
+    const progress = (progressMap && progressMap.get(course.id)) || calculateCourseProgress(course, true);
+    const displayTotalDuration = course.isIgnored
+        ? (progress.totalDuration || 0)
+        : (progress.activeTotalDuration !== undefined ? progress.activeTotalDuration : (progress.totalDuration || 0));
+    const displayRemainingDuration = course.isIgnored
+        ? (progress.remainingDuration || 0)
+        : (progress.activeRemainingDuration !== undefined ? progress.activeRemainingDuration : (progress.remainingDuration || 0));
 
     useEffect(() => {
         setTitleInput(course.title || '');
@@ -76,6 +82,7 @@ export default function CourseCard({
     };
 
     const isDraggable = sortPref === 'custom';
+    const thumbUrl = course.thumbnail || (course.thumbnailFilename ? `/api/thumbnails/${course.thumbnailFilename}` : null);
 
     return (
         <div
@@ -88,9 +95,9 @@ export default function CourseCard({
             onDrop={onDrop ? (e) => onDrop(e, course.id) : undefined}
         >
             <div
-                className={`thumbnail-placeholder ${course.thumbnail ? 'has-thumbnail' : ''}`}
+                className={`thumbnail-placeholder ${thumbUrl ? 'has-thumbnail' : ''}`}
                 data-id={course.id}
-                style={course.thumbnail ? { backgroundImage: `url('${course.thumbnail}')` } : {}}
+                style={thumbUrl ? { backgroundImage: `url('${thumbUrl}')` } : {}}
                 onClick={(e) => {
                     if (e.target.closest('button')) return;
                     if (onUploadThumbnail) onUploadThumbnail(course.id);
@@ -249,7 +256,7 @@ export default function CourseCard({
                     <div className="course-duration-wrapper">
                         {progress.totalDuration ? (
                             <div className="course-duration">
-                                {formatDuration(progress.totalDuration)} total • {formatDuration(progress.remainingDuration)} left
+                                {formatDuration(displayTotalDuration)} total • {formatDuration(displayRemainingDuration)} left
                             </div>
                         ) : (
                             <div></div>

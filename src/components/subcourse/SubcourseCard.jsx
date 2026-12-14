@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import {
     getSubfolderDisplayName,
     getSubfolderFacultyName,
+    getParentPath,
     resolveSubfolderThumbnail,
     hasDeeperSubfolders
 } from '../../utils/subcourseUtils.js';
@@ -81,11 +82,27 @@ export default function SubcourseCard({
         }
     };
 
+    const parentPath = getParentPath(fullPath);
+    const hasIgnoredAncestor = (() => {
+        if (!parentPath || !course?.subCourseData) return false;
+        const parts = parentPath.split('/');
+        for (let i = parts.length; i > 0; i--) {
+            const p = parts.slice(0, i).join('/');
+            const val = course.subCourseData[p]?.isIgnored;
+            if (val === true || val === 'true') return true;
+        }
+        return false;
+    })();
+    const isSubIgnored = !!subData.isIgnored;
     const total = stats?.total || 0;
     const completed = stats?.completed || 0;
     const percentage = stats?.percentage || 0;
-    const totalDuration = stats?.totalDuration || 0;
-    const remainingDuration = stats?.remainingDuration || 0;
+    const totalDuration = (isSubIgnored || hasIgnoredAncestor)
+        ? (stats?.totalDuration || 0)
+        : (stats?.activeTotalDuration !== undefined ? stats.activeTotalDuration : (stats?.totalDuration || 0));
+    const remainingDuration = (isSubIgnored || hasIgnoredAncestor)
+        ? (stats?.remainingDuration || 0)
+        : (stats?.activeRemainingDuration !== undefined ? stats.activeRemainingDuration : (stats?.remainingDuration || 0));
 
     return (
         <div className="course-card" data-id={course.id} data-subfolder={fullPath}>

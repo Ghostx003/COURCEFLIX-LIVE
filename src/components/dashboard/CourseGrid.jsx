@@ -22,11 +22,11 @@ export default function CourseGrid({
 }) {
     const [draggedCourseId, setDraggedCourseId] = useState(null);
 
-    // Pre-calculate progress map once using fast cached stats
+    // Pre-calculate progress map once using fresh stats so subcourse ignore changes always reflect immediately
     const progressMap = useMemo(() => {
         const map = new Map();
         courses.forEach(c => {
-            map.set(c.id, calculateCourseProgress(c));
+            map.set(c.id, calculateCourseProgress(c, true));
         });
         return map;
     }, [courses]);
@@ -63,15 +63,22 @@ export default function CourseGrid({
                 list = list.filter(c => targetGroup.selectedCourseIds.includes(c.id));
             }
         } else if (sortPref !== 'custom') {
+            const getSortTotalDuration = (c, prog) => c.isIgnored
+                ? (prog.totalDuration || 0)
+                : (prog.activeTotalDuration !== undefined ? prog.activeTotalDuration : (prog.totalDuration || 0));
+            const getSortRemainingDuration = (c, prog) => c.isIgnored
+                ? (prog.remainingDuration || 0)
+                : (prog.activeRemainingDuration !== undefined ? prog.activeRemainingDuration : (prog.remainingDuration || 0));
+
             list.sort((a, b) => {
                 const progA = progressMap.get(a.id) || { percentage: 0, totalDuration: 0, remainingDuration: 0 };
                 const progB = progressMap.get(b.id) || { percentage: 0, totalDuration: 0, remainingDuration: 0 };
                 if (sortPref === 'completion_asc') return progA.percentage - progB.percentage;
                 if (sortPref === 'completion_desc') return progB.percentage - progA.percentage;
-                if (sortPref === 'duration_desc') return progB.totalDuration - progA.totalDuration;
-                if (sortPref === 'duration_asc') return progA.totalDuration - progB.totalDuration;
-                if (sortPref === 'duration_left_desc') return progB.remainingDuration - progA.remainingDuration;
-                if (sortPref === 'duration_left_asc') return progA.remainingDuration - progB.remainingDuration;
+                if (sortPref === 'duration_desc') return getSortTotalDuration(b, progB) - getSortTotalDuration(a, progA);
+                if (sortPref === 'duration_asc') return getSortTotalDuration(a, progA) - getSortTotalDuration(b, progB);
+                if (sortPref === 'duration_left_desc') return getSortRemainingDuration(b, progB) - getSortRemainingDuration(a, progA);
+                if (sortPref === 'duration_left_asc') return getSortRemainingDuration(a, progA) - getSortRemainingDuration(b, progB);
                 return 0;
             });
         } else {

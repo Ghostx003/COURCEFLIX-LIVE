@@ -131,6 +131,7 @@ export function resolveSubfolderThumbnail(course, fullPath) {
     if (!course) return null;
     const subData = course.subCourseData?.[fullPath];
     if (subData?.thumbnail) return subData.thumbnail;
+    if (subData?.thumbnailFilename) return `/api/sub_thumbnails/${subData.thumbnailFilename}`;
 
     // Check ancestor folders
     if (fullPath && course.subCourseData) {
@@ -140,8 +141,13 @@ export function resolveSubfolderThumbnail(course, fullPath) {
             if (course.subCourseData[parentPath]?.thumbnail) {
                 return course.subCourseData[parentPath].thumbnail;
             }
+            if (course.subCourseData[parentPath]?.thumbnailFilename) {
+                return `/api/sub_thumbnails/${course.subCourseData[parentPath].thumbnailFilename}`;
+            }
         }
     }
 
-    return course.thumbnail || null;
+    if (course.thumbnail) return course.thumbnail;
+    if (course.thumbnailFilename) return `/api/thumbnails/${course.thumbnailFilename}`;
+    return null;
 }

@@ -23,7 +23,7 @@ import { showToast } from './utils.js';
  */
 export function normalizeCourse(course) {
     if (!course) return course;
-    course.isLinked = !!(course.handle || course.isCustomCourse);
+    course.isLinked = !!(course.handle || course.isCustomCourse || course.diskPath || course.isServerBacked || true);
     return course;
 }
 
@@ -33,7 +33,114 @@ export function normalizeCourse(course) {
  * @returns {Promise<Array<Object>>}
  */
 export async function getCourses() {
-    const courses = await repoGetAllCourses();
+    let courses = await repoGetAllCourses();
+
+    // Check Tailscale media server catalog
+    try {
+        const res = await fetch('/api/courses');
+        if (res.ok) {
+            const data = await res.json();
+            if (data && Array.isArray(data.deletedCourseIds) && data.deletedCourseIds.length > 0) {
+                const deletedSet = new Set(data.deletedCourseIds.map(String));
+                const kept = [];
+                for (const c of (courses || [])) {
+                    if (deletedSet.has(String(c.id))) {
+                        await repoDeleteCourse(parseCourseId(c.id)).catch(() => {});
+                    } else {
+                        kept.push(c);
+                    }
+                }
+                courses = kept;
+            }
+            if (data && Array.isArray(data.courses) && data.courses.length > 0) {
+                const localMap = new Map((courses || []).map(c => [String(c.id), c]));
+                for (const srvCourse of data.courses) {
+                    const existing = localMap.get(String(srvCourse.id)) || (courses || []).find(c => c.title === srvCourse.title);
+                    if (!existing) {
+                        srvCourse.isLinked = true;
+                        srvCourse.isServerBacked = true;
+                        await repoPutCourse(srvCourse);
+                        courses.push(srvCourse);
+                    } else {
+                        let updated = false;
+                        if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
+                            existing.thumbnail = srvCourse.thumbnail;
+                            updated = true;
+                        }
+                        if (srvCourse.thumbnailFilename) {
+                            existing.thumbnailFilename = srvCourse.thumbnailFilename;
+                        }
+                        if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
+                            existing.rating = srvCourse.rating;
+                            updated = true;
+                        }
+                        if (srvCourse.isSplitView !== undefined && existing.isSplitView !== srvCourse.isSplitView) {
+                            existing.isSplitView = srvCourse.isSplitView;
+                            updated = true;
+                        }
+                        if (srvCourse.isIgnored !== undefined && existing.isIgnored !== srvCourse.isIgnored) {
+                            existing.isIgnored = srvCourse.isIgnored;
+                            delete existing.stats;
+                            delete existing.subCourseStats;
+                            invalidateCourseProgressCache(existing.id);
+                            updated = true;
+                        }
+                        if (srvCourse.order !== undefined && existing.order !== srvCourse.order) {
+                            existing.order = srvCourse.order;
+                            updated = true;
+                        }
+                        if (srvCourse.facultyName && !existing.facultyName) {
+                            existing.facultyName = srvCourse.facultyName;
+                            updated = true;
+                        }
+                        if (srvCourse.subCourseData && Object.keys(srvCourse.subCourseData).length > 0) {
+                            existing.subCourseData = { ...(existing.subCourseData || {}), ...srvCourse.subCourseData };
+                            delete existing.stats;
+                            delete existing.subCourseStats;
+                            invalidateCourseProgressCache(existing.id);
+                            updated = true;
+                        }
+                        if (srvCourse.diskPath && !existing.diskPath) {
+                            existing.diskPath = srvCourse.diskPath;
+                            updated = true;
+                        }
+                        existing.isLinked = true;
+                        existing.isServerBacked = true;
+                        if (updated) {
+                            await repoPutCourse(existing);
+                        }
+                    }
+                }
+            }
+
+            // Push any local courses missing from server catalog
+            const srvIds = new Set((data?.courses || []).map(c => String(c.id)));
+            const missingOnServer = (courses || []).filter(c => !srvIds.has(String(c.id)));
+            if (missingOnServer.length > 0) {
+                const payload = missingOnServer.map(c => {
+                    const clone = { ...c };
+                    delete clone.handle;
+                    if (Array.isArray(clone.lectures)) {
+                        clone.lectures = clone.lectures.map(l => {
+                            const lClone = { ...l };
+                            delete lClone.handle;
+                            delete lClone.file;
+                            return lClone;
+                        });
+                    }
+                    return clone;
+                });
+                fetch('/api/sync/courses', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ courses: payload })
+                }).catch(() => {});
+            }
+        }
+    } catch (e) {
+        // Server fetch is optional if offline
+    }
+
     const normalized = (courses || []).map(normalizeCourse);
 
     // Maintain window.courses compatibility for legacy consumers
@@ -66,6 +173,17 @@ export async function saveCourse(course) {
     }
     normalizeCourse(course);
     const result = await repoPutCourse(course);
+
+    // Sync to Tailscale server
+    try {
+        const payload = { ...course };
+        delete payload.handle;
+        fetch('/api/sync/course', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        }).catch(() => {});
+    } catch (e) {}
 
     // Synchronize window.courses if it exists
     if (typeof window !== 'undefined' && Array.isArray(window.courses)) {
@@ -105,6 +223,15 @@ export async function updateCourse(id, updates = {}) {
 export async function deleteCourse(id) {
     const parsedId = parseCourseId(id);
     await repoDeleteCourse(parsedId);
+
+    // Sync deletion to Tailscale server so it doesn't come back on reload
+    try {
+        fetch('/api/courses/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id })
+        }).catch(() => {});
+    } catch (e) {}
 
     // Synchronize window.courses
     if (typeof window !== 'undefined' && Array.isArray(window.courses)) {
@@ -278,6 +405,10 @@ export async function toggleCourseRating(courseId, ratingValue, subfolder = null
     return finalRating;
 }
 
+// Per-course serialization queues for rapid consecutive ignore toggles
+const ignoreMutationQueues = new Map();
+const pendingIgnoreCounts = new Map();
+
 /**
  * Toggles the ignored status of a course or subcourse.
  * @param {string|number} courseId
@@ -286,42 +417,61 @@ export async function toggleCourseRating(courseId, ratingValue, subfolder = null
  * @returns {Promise<boolean>}
  */
 export async function toggleCourseIgnored(courseId, isIgnored, subfolder = null) {
-    const course = await getCourse(courseId);
-    if (!course) throw new Error(`Course not found: ${courseId}`);
+    const queueKey = String(courseId);
+    pendingIgnoreCounts.set(queueKey, (pendingIgnoreCounts.get(queueKey) || 0) + 1);
 
-    if (subfolder) {
-        course.subCourseData = course.subCourseData || {};
-        course.subCourseData[subfolder] = course.subCourseData[subfolder] || {};
-        course.subCourseData[subfolder].isIgnored = !!isIgnored;
-    } else {
-        course.isIgnored = !!isIgnored;
-    }
+    const prevTask = ignoreMutationQueues.get(queueKey) || Promise.resolve();
+    const task = prevTask.catch(() => {}).then(async () => {
+        try {
+            const course = await getCourse(courseId);
+            if (!course) throw new Error(`Course not found: ${courseId}`);
 
-    invalidateCourseProgressCache(course.id);
-    if (typeof window !== 'undefined' && typeof window.invalidateCourseProgressCache === 'function') {
-        window.invalidateCourseProgressCache(course.id);
-    }
-    delete course.stats;
-    delete course.subCourseStats;
-    calculateCourseProgress(course, true);
-
-    await saveCourse(course);
-
-    if (typeof window !== 'undefined') {
-        if (Array.isArray(window.courses)) {
-            const idx = window.courses.findIndex(c => String(c.id) === String(course.id));
-            if (idx !== -1) {
-                window.courses[idx] = course;
+            if (subfolder) {
+                course.subCourseData = course.subCourseData || {};
+                course.subCourseData[subfolder] = course.subCourseData[subfolder] || {};
+                course.subCourseData[subfolder].isIgnored = !!isIgnored;
+            } else {
+                course.isIgnored = !!isIgnored;
             }
-        }
-        if (typeof window.updateTotalTimeLeftDisplay === 'function') {
-            window.updateTotalTimeLeftDisplay();
-        }
-        window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
-        window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
-    }
 
-    return !!isIgnored;
+            invalidateCourseProgressCache(course.id);
+            if (typeof window !== 'undefined' && typeof window.invalidateCourseProgressCache === 'function') {
+                window.invalidateCourseProgressCache(course.id);
+            }
+            delete course.stats;
+            delete course.subCourseStats;
+            calculateCourseProgress(course, true);
+
+            await saveCourse(course);
+
+            const remaining = Math.max(0, (pendingIgnoreCounts.get(queueKey) || 1) - 1);
+            pendingIgnoreCounts.set(queueKey, remaining);
+
+            // Only push global refresh events once the last queued toggle for this course finishes
+            if (remaining === 0 && typeof window !== 'undefined') {
+                if (Array.isArray(window.courses)) {
+                    const idx = window.courses.findIndex(c => String(c.id) === String(course.id));
+                    if (idx !== -1) {
+                        window.courses[idx] = course;
+                    }
+                }
+                if (typeof window.updateTotalTimeLeftDisplay === 'function') {
+                    window.updateTotalTimeLeftDisplay();
+                }
+                window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
+                window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
+            }
+
+            return !!isIgnored;
+        } catch (err) {
+            const remaining = Math.max(0, (pendingIgnoreCounts.get(queueKey) || 1) - 1);
+            pendingIgnoreCounts.set(queueKey, remaining);
+            throw err;
+        }
+    });
+
+    ignoreMutationQueues.set(queueKey, task);
+    return task;
 }
 
 /**
@@ -452,14 +602,24 @@ export function sortCourses(courses, sortPref = 'custom', progressMap = new Map(
         sorted.sort((a, b) => (progressMap.get(a.id)?.percentage || 0) - (progressMap.get(b.id)?.percentage || 0));
     } else if (sortPref === 'completion_desc') {
         sorted.sort((a, b) => (progressMap.get(b.id)?.percentage || 0) - (progressMap.get(a.id)?.percentage || 0));
-    } else if (sortPref === 'duration_desc') {
-        sorted.sort((a, b) => (progressMap.get(b.id)?.totalDuration || 0) - (progressMap.get(a.id)?.totalDuration || 0));
-    } else if (sortPref === 'duration_asc') {
-        sorted.sort((a, b) => (progressMap.get(a.id)?.totalDuration || 0) - (progressMap.get(b.id)?.totalDuration || 0));
-    } else if (sortPref === 'duration_left_desc') {
-        sorted.sort((a, b) => (progressMap.get(b.id)?.remainingDuration || 0) - (progressMap.get(a.id)?.remainingDuration || 0));
-    } else if (sortPref === 'duration_left_asc') {
-        sorted.sort((a, b) => (progressMap.get(a.id)?.remainingDuration || 0) - (progressMap.get(b.id)?.remainingDuration || 0));
+    } else if (sortPref === 'duration_desc' || sortPref === 'duration_asc') {
+        const getDur = (c) => {
+            const prog = progressMap.get(c.id);
+            if (!prog) return 0;
+            return c.isIgnored
+                ? (prog.totalDuration || 0)
+                : (prog.activeTotalDuration !== undefined ? prog.activeTotalDuration : (prog.totalDuration || 0));
+        };
+        sorted.sort((a, b) => sortPref === 'duration_desc' ? getDur(b) - getDur(a) : getDur(a) - getDur(b));
+    } else if (sortPref === 'duration_left_desc' || sortPref === 'duration_left_asc') {
+        const getRem = (c) => {
+            const prog = progressMap.get(c.id);
+            if (!prog) return 0;
+            return c.isIgnored
+                ? (prog.remainingDuration || 0)
+                : (prog.activeRemainingDuration !== undefined ? prog.activeRemainingDuration : (prog.remainingDuration || 0));
+        };
+        sorted.sort((a, b) => sortPref === 'duration_left_desc' ? getRem(b) - getRem(a) : getRem(a) - getRem(b));
     } else {
         sorted.sort((a, b) => (a.order || 0) - (b.order || 0));
     }
@@ -614,11 +774,17 @@ export async function refreshCourse(courseId, btnElement = null, targetSubfolder
         course.videoCount = course.lectures.length;
         course.totalDuration = course.lectures.reduce((sum, l) => sum + (l.duration || 0), 0);
 
-        if (typeof window.invalidateCourseProgressCache === 'function') {
-            window.invalidateCourseProgressCache(course.id);
-        }
-        if (typeof window.calculateCourseProgress === 'function') {
-            window.calculateCourseProgress(course, true);
+        invalidateCourseProgressCache(course.id);
+        delete course.stats;
+        delete course.subCourseStats;
+        calculateCourseProgress(course, true);
+        if (typeof window !== 'undefined') {
+            if (typeof window.invalidateCourseProgressCache === 'function') {
+                window.invalidateCourseProgressCache(course.id);
+            }
+            if (typeof window.calculateCourseProgress === 'function') {
+                window.calculateCourseProgress(course, true);
+            }
         }
 
         await saveCourse(course);

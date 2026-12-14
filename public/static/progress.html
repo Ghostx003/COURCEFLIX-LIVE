@@ -1184,6 +1184,46 @@ window.addEventListener('unhandledrejection', function(e) {
 
     <script>
     document.addEventListener('DOMContentLoaded', () => {
+        function safeSaveLogs(logs) {
+            const trySet = (arr) => {
+                localStorage.setItem('courseflix_logs', JSON.stringify(arr));
+            };
+            try {
+                trySet(logs);
+                return true;
+            } catch (err) {
+                console.warn('[progress.html] QuotaExceededError saving courseflix_logs, compacting...', err);
+                try {
+                    const seen = new Map();
+                    for (const log of logs) {
+                        const key = log.lectureId
+                            ? `${log.courseId || ''}_${log.lectureId}`
+                            : `${log.courseId || ''}_${log.lectureName || log.id || Math.random()}`;
+                        seen.set(key, log);
+                    }
+                    let compacted = Array.from(seen.values());
+                    try {
+                        trySet(compacted);
+                        return true;
+                    } catch (err2) {
+                        compacted.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                        while (compacted.length > 0) {
+                            compacted = compacted.slice(0, Math.floor(compacted.length * 0.75));
+                            try {
+                                trySet(compacted);
+                                return true;
+                            } catch (err3) {
+                                if (compacted.length <= 50) break;
+                            }
+                        }
+                    }
+                } catch (e2) {
+                    console.warn('[progress.html] Failed to compact courseflix_logs:', e2);
+                }
+                return false;
+            }
+        }
+
         let masterSubjectsList = [];
         let activeSubjectPool = [];
 
@@ -1367,7 +1407,7 @@ window.addEventListener('unhandledrejection', function(e) {
                 });
 
                 if (newLogsAdded > 0) {
-                    localStorage.setItem('courseflix_logs', JSON.stringify(existingLogs));
+                    safeSaveLogs(existingLogs);
                     loadStudyData();
                     renderHeatmap();
                     renderDailySchedule();
@@ -3608,14 +3648,19 @@ window.addEventListener('unhandledrejection', function(e) {
 
                                 allProgress.forEach(prog => {
                                     if (prog.completed) {
-                                        const existingLog = existingLogs.find(log => (log.courseId === prog.courseId && log.lectureName === prog.lectureName) || log.lectureId === prog.id);
+                                        const progLecId = prog.lectureId || (prog.id ? prog.id.split('_').pop() : null);
+                                        const existingLog = existingLogs.find(log =>
+                                            (prog.id && String(log.lectureId) === String(prog.id)) ||
+                                            (progLecId && String(log.courseId) === String(prog.courseId) && String(log.lectureId) === String(progLecId)) ||
+                                            (prog.lectureName && String(log.courseId) === String(prog.courseId) && log.lectureName === prog.lectureName)
+                                        );
                                         const realDuration = prog.lectureDuration || prog.duration || 2700;
                                         if (!existingLog) {
                                             const course = allCourses[prog.courseId];
                                             const lectureDateStr = prog.completedAt ? new Date(prog.completedAt).toISOString().split('T')[0] : (prog.lastStudiedAt ? new Date(prog.lastStudiedAt).toISOString().split('T')[0] : today);
                                             existingLogs.push({
                                                 id: Date.now() + Math.random(),
-                                                lectureId: prog.lectureId || (prog.id ? prog.id.split('_').pop() : null),
+                                                lectureId: prog.id || progLecId,
                                                 courseId: prog.courseId,
                                                 courseName: course ? course.title : prog.courseName || 'Unknown Course',
                                                 course: course ? course.title : prog.courseName || 'Unknown Course',
@@ -3636,7 +3681,7 @@ window.addEventListener('unhandledrejection', function(e) {
                                 });
 
                                 if (newLogsAdded > 0) {
-                                    localStorage.setItem('courseflix_logs', JSON.stringify(existingLogs));
+                                    safeSaveLogs(existingLogs);
                                     updateMostLeastCards();
                                     renderLearningTimeChart();
                                     renderLectureTracker();
@@ -3691,7 +3736,7 @@ window.addEventListener('unhandledrejection', function(e) {
                             });
 
                             if (newLogsAdded > 0) {
-                                localStorage.setItem('courseflix_logs', JSON.stringify(existingLogs));
+                                safeSaveLogs(existingLogs);
                                 updateMostLeastCards();
                                 renderLearningTimeChart();
                                 renderLectureTracker();

@@ -415,6 +415,9 @@ window.initCourseFlix = async function() {
             } else {
                 courseProgressCache.clear();
             }
+            if (typeof window !== 'undefined' && window.__progressService && typeof window.__progressService.invalidateCourseProgressCache === 'function') {
+                window.__progressService.invalidateCourseProgressCache(courseId);
+            }
         }
         window.invalidateCourseProgressCache = invalidateCourseProgressCache;
 
@@ -508,16 +511,18 @@ window.initCourseFlix = async function() {
                 : await new Promise(resolve => getStore(STORE_NAME, 'readonly').getAll().onsuccess = e => resolve(e.target.result || []));
             let cfSubjects = [];
             allCourses.forEach(course => {
+                if (!course || course.isIgnored === true || course.isIgnored === 'true') return;
                 const prog = calculateCourseProgress(course);
-                let totalLectures = prog.total;
-                let completedLectures = prog.completed;
+                let totalLectures = prog.activeTotal !== undefined ? prog.activeTotal : prog.total;
+                let completedLectures = prog.activeCompleted !== undefined ? prog.activeCompleted : prog.completed;
+                let remainingDuration = prog.activeRemainingDuration !== undefined ? prog.activeRemainingDuration : prog.remainingDuration;
                 cfSubjects.push({
                     id: course.id,
                     name: course.title,
                     faculty: course.facultyName || 'Unknown',
                     totalLectures: totalLectures,
                     completedLectures: completedLectures,
-                    remainingDuration: prog.remainingDuration
+                    remainingDuration: remainingDuration
                 });
             });
             localStorage.setItem('courseflix_subjects', JSON.stringify(cfSubjects));
@@ -1039,14 +1044,17 @@ window.initCourseFlix = async function() {
             }
             const cId = String(course.id);
             if (targetSubfolder) {
-                if (!forceRecalculate && course.subCourseStats && course.subCourseStats[targetSubfolder]) {
+                if (!forceRecalculate && course.subCourseStats && course.subCourseStats[targetSubfolder] && course.subCourseStats[targetSubfolder].activeTotalDuration !== undefined) {
                     return course.subCourseStats[targetSubfolder];
                 }
             } else {
                 if (!forceRecalculate && courseProgressCache.has(cId)) {
-                    return courseProgressCache.get(cId);
+                    const cached = courseProgressCache.get(cId);
+                    if (cached && cached.activeTotalDuration !== undefined) {
+                        return cached;
+                    }
                 }
-                if (!forceRecalculate && course.stats) {
+                if (!forceRecalculate && course.stats && course.stats.activeTotalDuration !== undefined) {
                     courseProgressCache.set(cId, course.stats);
                     return course.stats;
                 }
@@ -1114,11 +1122,11 @@ window.initCourseFlix = async function() {
                 const lecture = lecs[i];
                 let isSubfolderIgnored = false;
                 if (hasIgnoredSubs) {
-                    const lectureChapter = (lecture.chapter || 'Main Content').trim().toLowerCase();
+                    const lectureChapter = (lecture.chapter || 'Main Content').replace(/\\/g, '/').trim().toLowerCase();
                     for (const sub in course.subCourseData) {
                          const subItem = course.subCourseData[sub];
                          if (subItem && (subItem.isIgnored === true || subItem.isIgnored === 'true')) {
-                             const normSub = String(sub).trim().toLowerCase();
+                             const normSub = String(sub).replace(/\\/g, '/').trim().toLowerCase();
                              if (lectureChapter === normSub || lectureChapter.startsWith(normSub + '/')) {
                                  isSubfolderIgnored = true;
                                  break;
@@ -1463,12 +1471,141 @@ window.initCourseFlix = async function() {
             } else {
                 await ensureDB();
                 storedCourses = await new Promise(resolve => getStore(STORE_NAME, 'readonly').getAll().onsuccess = e => resolve(e.target.result || []));
-                if (storedCourses && storedCourses.length > 0) {
-                    storedCourses.forEach(course => {
-                        course.isLinked = !!(course.handle || course.isCustomCourse);
-                    });
-                }
             }
+
+            // Sync with Tailscale media server catalog
+            try {
+                const srvRes = await fetch('/api/courses');
+                if (srvRes.ok) {
+                    const srvData = await srvRes.json();
+                    if (srvData && Array.isArray(srvData.courses) && srvData.courses.length > 0) {
+                        const localMap = new Map((storedCourses || []).map(c => [String(c.id), c]));
+                        let addedToLocal = 0;
+                        await ensureDB();
+                        for (const srvCourse of srvData.courses) {
+                            const existing = localMap.get(String(srvCourse.id)) || storedCourses.find(c => c.title === srvCourse.title);
+                            if (!existing) {
+                                srvCourse.isLinked = true;
+                                srvCourse.isServerBacked = true;
+                                await new Promise(r => getStore(STORE_NAME, 'readwrite').put(srvCourse).onsuccess = r);
+                                storedCourses.push(srvCourse);
+                                addedToLocal++;
+                            } else {
+                                // Update/carry forward ratings, thumbnails, subCourseData, isSplitView
+                                let updated = false;
+                                if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
+                                    existing.thumbnail = srvCourse.thumbnail;
+                                    updated = true;
+                                }
+                                if (srvCourse.thumbnailFilename) {
+                                    existing.thumbnailFilename = srvCourse.thumbnailFilename;
+                                }
+                                if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
+                                    existing.rating = srvCourse.rating;
+                                    updated = true;
+                                }
+                                if (srvCourse.isSplitView !== undefined && existing.isSplitView !== srvCourse.isSplitView) {
+                                    existing.isSplitView = srvCourse.isSplitView;
+                                    updated = true;
+                                }
+                                if (srvCourse.isIgnored !== undefined && existing.isIgnored !== srvCourse.isIgnored) {
+                                    existing.isIgnored = srvCourse.isIgnored;
+                                    delete existing.stats;
+                                    delete existing.subCourseStats;
+                                    updated = true;
+                                }
+                                if (srvCourse.subCourseData && Object.keys(srvCourse.subCourseData).length > 0) {
+                                    existing.subCourseData = { ...(existing.subCourseData || {}), ...srvCourse.subCourseData };
+                                    delete existing.stats;
+                                    delete existing.subCourseStats;
+                                    updated = true;
+                                }
+                                if (srvCourse.diskPath && !existing.diskPath) {
+                                    existing.diskPath = srvCourse.diskPath;
+                                    updated = true;
+                                }
+                                existing.isLinked = true;
+                                existing.isServerBacked = true;
+                                if (updated) {
+                                    await new Promise(r => getStore(STORE_NAME, 'readwrite').put(existing).onsuccess = r);
+                                }
+                            }
+                        }
+                        if (addedToLocal > 0) {
+                            console.log(`[CourseFlix] Synced ${addedToLocal} courses from Tailscale media server.`);
+                        }
+                    }
+                }
+            } catch (err) {
+                console.warn("[CourseFlix] Server course sync skipped:", err.message);
+            }
+
+            // Sync progress and history from server
+            try {
+                const progRes = await fetch('/api/progress');
+                if (progRes.ok) {
+                    const srvProgress = await progRes.json();
+                    if (srvProgress && typeof srvProgress === 'object') {
+                        await ensureDB();
+                        const pStore = getStore(PROGRESS_STORE, 'readwrite');
+                        for (const [key, progItem] of Object.entries(srvProgress)) {
+                            if (progItem && progItem.id) {
+                                pStore.put(progItem);
+                                courseProgress[progItem.id] = progItem;
+                            }
+                        }
+                    }
+                }
+            } catch(e) {}
+
+            try {
+                const histRes = await fetch('/api/history');
+                if (histRes.ok) {
+                    const srvHistory = await histRes.json();
+                    if (Array.isArray(srvHistory) && srvHistory.length > 0) {
+                        await ensureDB();
+                        const hStore = getStore(HISTORY_STORE, 'readwrite');
+                        for (const hItem of srvHistory) {
+                            if (hItem && hItem.id) {
+                                hStore.put(hItem);
+                            }
+                        }
+                    }
+                }
+            } catch(e) {}
+
+            if (storedCourses && storedCourses.length > 0) {
+                storedCourses.forEach(course => {
+                    course.isLinked = !!(course.handle || course.isCustomCourse || course.diskPath || course.isServerBacked || true);
+                });
+            }
+
+            // Background sync existing courses with server
+            if (storedCourses && storedCourses.length > 0) {
+                setTimeout(() => {
+                    try {
+                        const payload = storedCourses.map(c => {
+                            const clone = { ...c };
+                            delete clone.handle;
+                            if (Array.isArray(clone.lectures)) {
+                                clone.lectures = clone.lectures.map(l => {
+                                    const lClone = { ...l };
+                                    delete lClone.handle;
+                                    delete lClone.file;
+                                    return lClone;
+                                });
+                            }
+                            return clone;
+                        });
+                        fetch('/api/sync/courses', {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ courses: payload })
+                        }).catch(() => {});
+                    } catch(e) {}
+                }, 1000);
+            }
+
             courses = storedCourses || [];
             window.courses = courses;
             invalidateCourseProgressCache();
@@ -2872,10 +3009,13 @@ window.initCourseFlix = async function() {
                 return;
             }
             if (!course.isLinked && !course.isCustomCourse) {
-                const handle = course.handle;
-                if (await handle.requestPermission({ mode: 'read' }) !== 'granted') { 
-                    showToast('Permission to access course files denied.', true);
-                    return; 
+                if (course.handle && typeof course.handle.requestPermission === 'function') {
+                    try {
+                        if (await course.handle.requestPermission({ mode: 'read' }) !== 'granted') { 
+                            showToast('Permission to access course files denied.', true);
+                            return; 
+                        }
+                    } catch(e) {}
                 }
                 course.isLinked = true;
             }
@@ -3486,24 +3626,9 @@ window.initCourseFlix = async function() {
                     return;
                 }
 
-                if (!lecture.handle || typeof lecture.handle.getFile !== 'function') {
-                    console.warn("Lecture handle is missing or invalid. Attempting to recover...");
-                    if (currentCourse.handle && currentCourse.isLinked) {
-                        try {
-                            const courseData = await scanDirectoryHandle(currentCourse.handle, '', currentCourse.lectures || []);
-                            currentCourse.lectures = courseData.lectures;
-                            currentCourse.totalDuration = courseData.totalDuration;
-                            currentCourse.chapters = courseData.chapters;
-                            await new Promise(r => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = r);
-                            lecture = currentCourse.lectures.find(l => l.id === lectureId);
-                        } catch (e) {
-                            console.error("Failed to recover course data:", e);
-                        }
-                    }
-                    if (!lecture || !lecture.handle || typeof lecture.handle.getFile !== 'function') {
-                        showToast("Lecture file is missing. Try refreshing the course on the dashboard.", true);
-                        return;
-                    }
+                if (!lecture) {
+                    showToast("Lecture not found in this course.", true);
+                    return;
                 }
 
                 const uiContainer = document.getElementById('custom-bookmark-ui-container');
@@ -3520,9 +3645,23 @@ window.initCourseFlix = async function() {
                 const controlsContainer = document.querySelector('.video-controls-container');
                 if (controlsContainer) controlsContainer.classList.remove('hidden');
 
-                const file = await lecture.handle.getFile();
-                if(videoPlayer.src) URL.revokeObjectURL(videoPlayer.src);
-                videoPlayer.src = URL.createObjectURL(file);
+                let videoSrc = null;
+                if (lecture.handle && typeof lecture.handle.getFile === 'function') {
+                    try {
+                        const file = await lecture.handle.getFile();
+                        videoSrc = URL.createObjectURL(file);
+                    } catch (e) {
+                        console.warn("[CourseFlix] Local handle inaccessible, falling back to server stream:", e);
+                    }
+                }
+                if (!videoSrc) {
+                    videoSrc = `/api/media?courseId=${encodeURIComponent(currentCourse.id)}&lectureId=${encodeURIComponent(lecture.id)}`;
+                }
+
+                if (videoPlayer.src && videoPlayer.src.startsWith('blob:')) {
+                    try { URL.revokeObjectURL(videoPlayer.src); } catch(e) {}
+                }
+                videoPlayer.src = videoSrc;
                 videoPlayer.load();
                 
                 // Track history
@@ -7344,7 +7483,38 @@ window.initCourseFlix = async function() {
                 
                 if (backupData.localStorage) {
                     for (const [key, value] of Object.entries(backupData.localStorage)) {
-                        localStorage.setItem(key, value);
+                        try {
+                            localStorage.setItem(key, value);
+                        } catch (lsErr) {
+                            console.warn(`[Import] QuotaExceededError setting localStorage key "${key}":`, lsErr);
+                            if (key === 'courseflix_logs' && typeof value === 'string') {
+                                try {
+                                    let logs = JSON.parse(value);
+                                    if (Array.isArray(logs)) {
+                                        const seen = new Map();
+                                        for (const log of logs) {
+                                            const k = log.lectureId
+                                                ? `${log.courseId || ''}_${log.lectureId}`
+                                                : `${log.courseId || ''}_${log.lectureName || log.id || Math.random()}`;
+                                            seen.set(k, log);
+                                        }
+                                        let compacted = Array.from(seen.values());
+                                        compacted.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
+                                        while (compacted.length > 0) {
+                                            try {
+                                                localStorage.setItem(key, JSON.stringify(compacted));
+                                                break;
+                                            } catch (retryErr) {
+                                                if (compacted.length <= 50) break;
+                                                compacted = compacted.slice(0, Math.floor(compacted.length * 0.75));
+                                            }
+                                        }
+                                    }
+                                } catch (compactErr) {
+                                    console.warn('[Import] Could not compact courseflix_logs:', compactErr);
+                                }
+                            }
+                        }
                     }
                     // Restore Faculty Faces
                     try {
@@ -7363,7 +7533,11 @@ window.initCourseFlix = async function() {
                                 }
                             }
                             if (needsUpdate) {
-                                localStorage.setItem('courseflix_faculty_meta', JSON.stringify(facultyMeta));
+                                try {
+                                    localStorage.setItem('courseflix_faculty_meta', JSON.stringify(facultyMeta));
+                                } catch (fmErr) {
+                                    console.warn('[Import] QuotaExceededError saving courseflix_faculty_meta:', fmErr);
+                                }
                             }
                         }
                     } catch (e) {
@@ -7472,14 +7646,28 @@ window.initCourseFlix = async function() {
             }, 4000);
         }
         if (videoWrapper) {
-            videoWrapper.addEventListener('mousemove', resetControlsTimeout);
-            videoWrapper.addEventListener('mouseenter', resetControlsTimeout);
+            videoWrapper.addEventListener('mousemove', (e) => {
+                if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
+                if (window.__courseflixLastTouch && Date.now() - window.__courseflixLastTouch < 800) return;
+                resetControlsTimeout();
+            });
+            videoWrapper.addEventListener('mouseenter', (e) => {
+                if (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents) return;
+                if (window.__courseflixLastTouch && Date.now() - window.__courseflixLastTouch < 800) return;
+                resetControlsTimeout();
+            });
             videoWrapper.addEventListener('mouseleave', () => {
+                if (window.__courseflixLastTouch && Date.now() - window.__courseflixLastTouch < 800) return;
                 if (controlsTimeout) clearTimeout(controlsTimeout);
                 videoWrapper.classList.remove('hide-controls');
             });
         }
-        videoWrapper.addEventListener('click', (e) => { if (e.target.closest('.video-controls-container') || e.target.closest('#unmute-btn') || e.target.closest('.bookmark-dot')) return; if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; } clickTimer = setTimeout(() => { if (!e.target.closest('#media-viewer')) playPauseBtn.click(); }, 250); });
+        videoWrapper.addEventListener('click', (e) => {
+            if (window.__courseflixLastTouch && Date.now() - window.__courseflixLastTouch < 800) return;
+            if (e.target.closest('.video-controls-container') || e.target.closest('#unmute-btn') || e.target.closest('.bookmark-dot') || e.target.closest('#mobile-center-play-btn')) return;
+            if (clickTimer) { clearTimeout(clickTimer); clickTimer = null; }
+            clickTimer = setTimeout(() => { if (!e.target.closest('#media-viewer')) playPauseBtn.click(); }, 250);
+        });
         videoWrapper.addEventListener('auxclick', (e) => {
             if (e.button === 1 && !e.target.closest('.video-controls-container') && !e.target.closest('#media-viewer')) {
                 e.preventDefault();
@@ -11351,7 +11539,7 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
 
         // --- Init ---
         async function main() {
-            if (!window.indexedDB || !window.showDirectoryPicker) { document.body.innerHTML = "<h1>Browser Not Supported</h1><p>Please use a modern browser like Google Chrome or Microsoft Edge that supports the File System Access API and IndexedDB.</p>"; return; }
+            if (!window.indexedDB) { document.body.innerHTML = "<h1>Browser Not Supported</h1><p>Please use a browser that supports IndexedDB.</p>"; return; }
             
             // Synchronously activate target view immediately to eliminate dashboard flash globally
             const initialHash = window.location.hash ? window.location.hash.substring(1) : '';

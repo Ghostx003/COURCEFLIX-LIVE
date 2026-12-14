@@ -1,7 +1,153 @@
-import React, { memo } from 'react';
+import React, { memo, useEffect, useRef, useState } from 'react';
 import FloatingTimer from './FloatingTimer';
 
 const PlayerView = memo(function PlayerView() {
+  const wrapperRef = useRef(null);
+  const touchStateRef = useRef({ lastTap: 0, tapTimer: null, hideTimer: null, startPos: null });
+  const [isPaused, setIsPaused] = useState(true);
+
+  useEffect(() => {
+    const video = document.getElementById('video-player');
+    if (!video) return;
+    const syncPaused = () => setIsPaused(video.paused);
+    const handleLoaded = () => {
+      if (window.matchMedia && window.matchMedia('(hover: none), (pointer: coarse), (any-pointer: coarse)').matches) {
+        showTouchControls();
+      }
+    };
+    syncPaused();
+    video.addEventListener('play', syncPaused);
+    video.addEventListener('pause', syncPaused);
+    video.addEventListener('loadeddata', handleLoaded);
+    return () => {
+      video.removeEventListener('play', syncPaused);
+      video.removeEventListener('pause', syncPaused);
+      video.removeEventListener('loadeddata', handleLoaded);
+    };
+  }, []);
+
+  const showTouchControls = () => {
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    wrapper.classList.remove('hide-controls');
+    wrapper.classList.add('show-controls');
+    if (touchStateRef.current.hideTimer) clearTimeout(touchStateRef.current.hideTimer);
+    touchStateRef.current.hideTimer = setTimeout(() => {
+      wrapper.classList.remove('show-controls');
+      wrapper.classList.add('hide-controls');
+    }, 5000);
+  };
+
+  const handleTouchStart = (e) => {
+    window.__courseflixLastTouch = Date.now();
+    if (e.touches && e.touches.length === 1) {
+      touchStateRef.current.startPos = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    }
+    if (e.target.closest('.video-controls-container')) {
+      showTouchControls();
+    }
+  };
+
+  const handleTouchMove = (e) => {
+    window.__courseflixLastTouch = Date.now();
+    if (e.target.closest('.video-controls-container')) {
+      showTouchControls();
+    }
+  };
+
+  const handleTouchEnd = (e) => {
+    window.__courseflixLastTouch = Date.now();
+    if (
+      e.target.closest('.video-controls-container') ||
+      e.target.closest('#unmute-btn') ||
+      e.target.closest('.bookmark-dot') ||
+      e.target.closest('#media-viewer') ||
+      e.target.closest('#mobile-center-play-btn')
+    ) {
+      if (e.target.closest('.video-controls-container')) showTouchControls();
+      return;
+    }
+    const touch = e.changedTouches && e.changedTouches[0];
+    const wrapper = wrapperRef.current;
+    if (!touch || !wrapper) return;
+
+    if (touchStateRef.current.startPos) {
+      const dx = Math.abs(touch.clientX - touchStateRef.current.startPos.x);
+      const dy = Math.abs(touch.clientY - touchStateRef.current.startPos.y);
+      if (dx > 20 || dy > 20) return;
+    }
+
+    const now = Date.now();
+    const video = document.getElementById('video-player');
+    if (now - touchStateRef.current.lastTap < 280 && video) {
+      if (touchStateRef.current.tapTimer) {
+        clearTimeout(touchStateRef.current.tapTimer);
+        touchStateRef.current.tapTimer = null;
+      }
+      touchStateRef.current.lastTap = 0;
+      const r = wrapper.getBoundingClientRect();
+      const x = touch.clientX - r.left;
+      if (x < r.width / 2) {
+        video.currentTime = Math.max(0, video.currentTime - 10);
+        const leftOv = document.getElementById('left-seek-overlay');
+        if (leftOv) { leftOv.classList.remove('show-icon'); void leftOv.offsetWidth; leftOv.classList.add('show-icon'); }
+      } else {
+        video.currentTime += 10;
+        const rightOv = document.getElementById('right-seek-overlay');
+        if (rightOv) { rightOv.classList.remove('show-icon'); void rightOv.offsetWidth; rightOv.classList.add('show-icon'); }
+      }
+      showTouchControls();
+    } else {
+      touchStateRef.current.lastTap = now;
+      if (touchStateRef.current.tapTimer) clearTimeout(touchStateRef.current.tapTimer);
+      touchStateRef.current.tapTimer = setTimeout(() => {
+        touchStateRef.current.tapTimer = null;
+        const controlsEl = wrapper.querySelector('.video-controls-container');
+        const isVisible = controlsEl && parseFloat(window.getComputedStyle(controlsEl).opacity) > 0.1;
+        if (isVisible) {
+          if (touchStateRef.current.hideTimer) clearTimeout(touchStateRef.current.hideTimer);
+          wrapper.classList.remove('show-controls');
+          wrapper.classList.add('hide-controls');
+        } else {
+          showTouchControls();
+        }
+      }, 260);
+    }
+  };
+
+  const handlePointerUp = (e) => {
+    if (e.pointerType !== 'pen') return;
+    if (
+      e.target.closest('.video-controls-container') ||
+      e.target.closest('#unmute-btn') ||
+      e.target.closest('.bookmark-dot') ||
+      e.target.closest('#media-viewer') ||
+      e.target.closest('#mobile-center-play-btn')
+    ) {
+      if (e.target.closest('.video-controls-container')) showTouchControls();
+      return;
+    }
+    window.__courseflixLastTouch = Date.now();
+    const wrapper = wrapperRef.current;
+    if (!wrapper) return;
+    const controlsEl = wrapper.querySelector('.video-controls-container');
+    const isVisible = controlsEl && parseFloat(window.getComputedStyle(controlsEl).opacity) > 0.1;
+    if (isVisible) {
+      if (touchStateRef.current.hideTimer) clearTimeout(touchStateRef.current.hideTimer);
+      wrapper.classList.remove('show-controls');
+      wrapper.classList.add('hide-controls');
+    } else {
+      showTouchControls();
+    }
+  };
+
+  const handleMobileCenterPlay = (e) => {
+    e.stopPropagation();
+    const btn = document.getElementById('play-pause-btn');
+    if (btn) btn.click();
+    showTouchControls();
+  };
+
   return (
     <div id="player-view" className="view">
         <FloatingTimer />
@@ -33,12 +179,22 @@ const PlayerView = memo(function PlayerView() {
         </div>
         <div className="player-content-wrapper">
             <div id="video-wrapper-container">
-                <div id="video-wrapper">
-                    <video id="video-player"></video>
+                <div
+                    id="video-wrapper"
+                    ref={wrapperRef}
+                    onTouchStart={handleTouchStart}
+                    onTouchMove={handleTouchMove}
+                    onTouchEnd={handleTouchEnd}
+                    onPointerUp={handlePointerUp}
+                >
+                    <video id="video-player" playsInline></video>
                     <iframe id="custom-iframe-player" className="hidden" style={{ width: '100%', height: '100%', border: 'none', zIndex: 10, position: 'relative' }} allow="autoplay; fullscreen; encrypted-media"></iframe>
                     
                     <audio id="brown-noise-audio" src="brown.dat" style={{"display":"none"}} onEnded={(e) => { e.target.currentTime = 20; e.target.play(); }}></audio>
                     <button id="unmute-btn" className="hidden"><i className="fas fa-volume-mute"></i> Click to Unmute</button>
+                    <button id="mobile-center-play-btn" type="button" aria-label="Play or Pause" onClick={handleMobileCenterPlay}>
+                        <i className={`fas ${isPaused ? 'fa-play' : 'fa-pause'}`} style={isPaused ? { marginLeft: '3px' } : undefined}></i>
+                    </button>
                     <div className="seek-overlay" id="left-seek-overlay"><i className="fas fa-backward"></i></div>
                     <div className="seek-overlay" id="right-seek-overlay"><i className="fas fa-forward"></i></div>
                     <div id="autoplay-overlay">

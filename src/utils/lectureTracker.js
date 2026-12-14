@@ -50,9 +50,15 @@ export function transformCoursesToTrackerCards(courses = [], getCourseProgressFn
             ? getCourseProgressFn(course)
             : (course.stats || { total: 0, completed: 0, remainingDuration: 0 });
 
-        const totalLectures = prog.total !== undefined ? prog.total : (course.videoCount || 0);
-        const completedLectures = prog.completed || 0;
-        const remainingDuration = prog.remainingDuration || 0;
+        const totalLectures = prog.activeTotal !== undefined
+            ? prog.activeTotal
+            : (prog.total !== undefined ? prog.total : (course.videoCount || 0));
+        const completedLectures = prog.activeCompleted !== undefined
+            ? prog.activeCompleted
+            : (prog.completed || 0);
+        const remainingDuration = prog.activeRemainingDuration !== undefined
+            ? prog.activeRemainingDuration
+            : (prog.remainingDuration || 0);
         const percentage = totalLectures > 0
             ? Math.round((completedLectures / totalLectures) * 100)
             : 0;

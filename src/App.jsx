@@ -32,12 +32,14 @@ import CustomCourseCreatorModal from './components/modals/CustomCourseCreatorMod
 import LectureContextMenuModal from './components/modals/LectureContextMenuModal';
 import { initSettingsListeners } from './services/settingsService';
 import { initTabStudyTimer } from './services/tabStudyTimer';
+import { syncSharedAppState } from './services/tailscaleSyncService';
 import './index.css';
 
 export default function App() {
   useEffect(() => {
     initSettingsListeners();
     initTabStudyTimer();
+    syncSharedAppState();
 
     if (window.initCourseFlix && !window.courseFlixInitialized) {
       window.courseFlixInitialized = true;

@@ -8,6 +8,79 @@ export default function ModalOverlayModal() {
     return localStorage.getItem('autoBackupTime') || '00:00';
   });
 
+  const [folderPathInput, setFolderPathInput] = useState('');
+  const [isScanning, setIsScanning] = useState(false);
+  const [showPathInput, setShowPathInput] = useState(false);
+
+  const handleAddFolderPath = async (e) => {
+    e.preventDefault();
+    if (!folderPathInput.trim()) return;
+    setIsScanning(true);
+    try {
+      const res = await fetch('/api/courses/add-folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ folderPath: folderPathInput.trim() })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Course "${data.course.title}" added (${data.course.videoCount} videos)!`, false);
+        }
+        setFolderPathInput('');
+        setShowPathInput(false);
+        const modal = document.getElementById('modal-overlay');
+        if (modal) modal.classList.add('hidden');
+        if (typeof window.loadCoursesFromDB === 'function') {
+          window.loadCoursesFromDB();
+        }
+      } else {
+        if (typeof window.showToast === 'function') {
+          window.showToast(data.error || 'Failed to add folder', true);
+        }
+      }
+    } catch (err) {
+      if (typeof window.showToast === 'function') {
+        window.showToast('Network error adding folder', true);
+      }
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
+  const handleAutoScanHost = async (e) => {
+    e.preventDefault();
+    setIsScanning(true);
+    try {
+      const res = await fetch('/api/courses/auto-scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rootPath: 'F:\\GATE LECTURES' })
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        if (typeof window.showToast === 'function') {
+          window.showToast(`Auto-discovered ${data.addedCount} new courses (Total: ${data.total})!`, false);
+        }
+        const modal = document.getElementById('modal-overlay');
+        if (modal) modal.classList.add('hidden');
+        if (typeof window.loadCoursesFromDB === 'function') {
+          window.loadCoursesFromDB();
+        }
+      } else {
+        if (typeof window.showToast === 'function') {
+          window.showToast(data.error || 'Failed to auto-scan', true);
+        }
+      }
+    } catch (err) {
+      if (typeof window.showToast === 'function') {
+        window.showToast('Error during auto-scan', true);
+      }
+    } finally {
+      setIsScanning(false);
+    }
+  };
+
   useEffect(() => {
     localStorage.setItem('autoBackup12am', autoBackup);
   }, [autoBackup]);
@@ -72,8 +145,65 @@ export default function ModalOverlayModal() {
                     if (typeof window.triggerAddCourseFolder === 'function') window.triggerAddCourseFolder();
                 }}
             >
-                <i className="fas fa-folder-plus"></i> Add Course Folder
+                <i className="fas fa-folder-plus"></i> Add Course Folder (Picker)
             </button>
+            <button 
+                className="secondary-btn"
+                onClick={(e) => {
+                    e.preventDefault();
+                    setShowPathInput(!showPathInput);
+                }}
+                style={{ borderColor: 'var(--accent-primary)', color: 'var(--accent-primary)' }}
+            >
+                <i className="fas fa-terminal"></i> Add Host Folder Path (Tailscale)
+            </button>
+            {showPathInput && (
+                <div style={{
+                    margin: '8px 0',
+                    padding: '12px',
+                    background: 'var(--bg-tertiary, #1e293b)',
+                    borderRadius: '10px',
+                    border: '1px solid var(--border-secondary, #334155)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '8px'
+                }}>
+                    <input 
+                        type="text" 
+                        placeholder="e.g. F:\GATE LECTURES\DBMS or E:\projects\..." 
+                        value={folderPathInput}
+                        onChange={(e) => setFolderPathInput(e.target.value)}
+                        style={{
+                            width: '100%',
+                            padding: '8px 12px',
+                            borderRadius: '6px',
+                            background: 'var(--bg-primary, #0f172a)',
+                            border: '1px solid var(--border-primary, #475569)',
+                            color: 'var(--text-primary, #f8fafc)',
+                            fontSize: '0.85rem'
+                        }}
+                    />
+                    <div style={{display: 'flex', gap: '8px'}}>
+                        <button 
+                            className="primary-btn" 
+                            disabled={isScanning || !folderPathInput.trim()}
+                            onClick={handleAddFolderPath}
+                            style={{flex: 1, padding: '8px 12px', fontSize: '0.82rem'}}
+                        >
+                            {isScanning ? <i className="fas fa-spinner fa-spin"></i> : <i className="fas fa-plus"></i>} Scan & Add Folder
+                        </button>
+                        <button 
+                            className="secondary-btn" 
+                            disabled={isScanning}
+                            onClick={handleAutoScanHost}
+                            title="Auto-scan all courses inside F:\GATE LECTURES"
+                            style={{padding: '8px 12px', fontSize: '0.82rem'}}
+                        >
+                            <i className="fas fa-sync"></i> Scan GATE
+                        </button>
+                    </div>
+                </div>
+            )}
             <button id="add-custom-course-btn" className="secondary-btn" onClick={() => window.dispatchEvent(new Event('open-custom-course-creator'))}><i className="fas fa-plus"></i> Add Custom Course</button>
             <hr style={{"width":"100%","border":"none","borderTop":"1px solid var(--border-primary)"}} />
             <button id="import-btn" className="secondary-btn"><i className="fas fa-file-import"></i> Import Backup</button>

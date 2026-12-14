@@ -208,6 +208,16 @@
         .lecture-item.dragging { opacity: 0.5; background: var(--bg-tertiary); }
         .drag-over { border: 2px dashed var(--accent-primary) !important; transform: scale(1.02); }
 
+        .speed-preset-btn {
+            background: var(--bg-tertiary); border: 1px solid var(--border-secondary); color: var(--text-secondary);
+            padding: 3px 8px; border-radius: 6px; font-size: 0.78rem; font-weight: 600; cursor: pointer;
+            transition: all 0.15s ease; font-family: inherit;
+        }
+        .speed-preset-btn:hover { border-color: var(--accent-primary); color: var(--text-primary); }
+        .speed-preset-btn.active {
+            background: var(--accent-primary_translucent); border-color: var(--accent-primary); color: var(--accent-primary);
+        }
+
         .empty-state { text-align: center; padding: 3rem; color: var(--text-secondary); }
         .empty-state i { font-size: 4rem; color: var(--border-secondary); margin-bottom: 1rem; }
         
@@ -479,7 +489,25 @@ window.addEventListener('DOMContentLoaded', () => {
                 <button class="primary-btn" id="create-new-btn"><i class="fas fa-plus"></i> New Playlist</button>
             </div>
 
-            <div id="playlist-stats-container" style="display: flex; gap: 1rem; margin-bottom: 2rem;"></div>
+            <div id="playlist-stats-row" style="display: flex; gap: 1rem; margin-bottom: 2rem; flex-wrap: wrap; align-items: stretch;">
+                <div id="playlist-stats-container" style="display: flex; gap: 1rem; flex: 2; min-width: 300px; flex-wrap: wrap;"></div>
+                <div id="playback-speed-card" style="background: var(--bg-secondary); border: 1px solid var(--border-primary); border-radius: 12px; padding: 1rem 1.5rem; flex: 1; min-width: 260px; display: none; flex-direction: column; justify-content: center; box-shadow: 0 4px 10px rgba(0,0,0,0.1);">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                        <span style="color: var(--text-secondary); font-size: 0.9rem; font-weight: 600; text-transform: uppercase;">Playback Speed</span>
+                        <span id="goals-speed-badge" style="font-size: 1.05rem; font-weight: 700; color: var(--accent-primary);">1x</span>
+                    </div>
+                    <input type="range" id="goals-speed-slider" min="1" max="3" step="0.05" value="1" style="width: 100%; accent-color: var(--accent-primary); cursor: pointer; margin-bottom: 0.6rem;">
+                    <div id="goals-speed-presets" style="display: flex; gap: 0.35rem; flex-wrap: wrap;">
+                        <button type="button" class="speed-preset-btn" data-speed="1">1x</button>
+                        <button type="button" class="speed-preset-btn" data-speed="1.5">1.5x</button>
+                        <button type="button" class="speed-preset-btn" data-speed="2">2x</button>
+                        <button type="button" class="speed-preset-btn" data-speed="2.25">2.25x</button>
+                        <button type="button" class="speed-preset-btn" data-speed="2.5">2.5x</button>
+                        <button type="button" class="speed-preset-btn" data-speed="2.75">2.75x</button>
+                        <button type="button" class="speed-preset-btn" data-speed="3">3x</button>
+                    </div>
+                </div>
+            </div>
 
             <!-- Subject sequence reordering bar (Feature 3) -->
             <div id="subject-sequence-container" style="margin-bottom: 2rem;"></div>
@@ -544,6 +572,53 @@ window.addEventListener('DOMContentLoaded', () => {
         let selectedSubjects = []; // [{ groupName, facultyName }]
         let allocatedLectures = {}; // { groupName: number }
         let generatedPlaylist = []; // [ { courseId, lectureId, title, duration, facultyName, courseTitle } ]
+        let playbackSpeed = (() => {
+            const saved = parseFloat(localStorage.getItem('courseflix_goals_playback_speed'));
+            return (!isNaN(saved) && saved >= 1 && saved <= 3) ? saved : 1;
+        })();
+
+        function formatSpeedLabel(speed) {
+            return `${parseFloat(speed.toFixed(2))}x`;
+        }
+
+        function syncSpeedControlsUI() {
+            const slider = $('goals-speed-slider');
+            const badge = $('goals-speed-badge');
+            if (slider) slider.value = playbackSpeed;
+            if (badge) badge.textContent = formatSpeedLabel(playbackSpeed);
+            document.querySelectorAll('#goals-speed-presets .speed-preset-btn').forEach(btn => {
+                const btnSpeed = parseFloat(btn.dataset.speed);
+                btn.classList.toggle('active', Math.abs(btnSpeed - playbackSpeed) < 0.001);
+            });
+        }
+
+        function pushGoalsStateToServer(updates) {
+            try {
+                fetch('/api/state', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(updates)
+                }).catch(() => {});
+            } catch (e) {}
+        }
+
+        function saveGoalsPlaylist(playlist) {
+            const serialized = JSON.stringify(playlist);
+            localStorage.setItem('courseflix_goals_playlist', serialized);
+            pushGoalsStateToServer({ courseflix_goals_playlist: serialized });
+        }
+
+        function setGoalsPlaybackSpeed(val) {
+            const num = parseFloat(val);
+            if (isNaN(num)) return;
+            playbackSpeed = Math.min(3, Math.max(1, Math.round(num * 100) / 100));
+            try {
+                localStorage.setItem('courseflix_goals_playback_speed', String(playbackSpeed));
+                pushGoalsStateToServer({ courseflix_goals_playback_speed: String(playbackSpeed) });
+            } catch (e) {}
+            syncSpeedControlsUI();
+            renderDashboard();
+        }
 
         const $ = id => document.getElementById(id);
 
@@ -641,9 +716,40 @@ window.addEventListener('DOMContentLoaded', () => {
                 } catch(e) {}
             }
 
+            // Fetch from Tailscale server if local courses are empty, and always merge server progress
+            try {
+                if (!allCourses || allCourses.length === 0) {
+                    const cRes = await fetch('/api/courses');
+                    if (cRes.ok) {
+                        const cData = await cRes.json();
+                        if (cData && Array.isArray(cData.courses) && cData.courses.length > 0) {
+                            allCourses = cData.courses;
+                        }
+                    }
+                }
+            } catch (e) {}
+
             courses = allCourses || [];
             courseProgress = {};
             (allProgress || []).forEach(p => { if (p && p.id) courseProgress[p.id] = p; });
+
+            try {
+                const pRes = await fetch('/api/progress');
+                if (pRes.ok) {
+                    const srvProg = await pRes.json();
+                    if (srvProg && typeof srvProg === 'object') {
+                        for (const [pid, srvItem] of Object.entries(srvProg)) {
+                            if (!srvItem || !pid) continue;
+                            const localItem = courseProgress[pid];
+                            const srvTs = srvItem.lastUpdated || (srvItem.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
+                            const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
+                            if (!localItem || srvTs > localTs) {
+                                courseProgress[pid] = { ...(localItem || {}), ...srvItem, id: pid };
+                            }
+                        }
+                    }
+                }
+            } catch (e) {}
             
             groupedSubjects = {};
 
@@ -956,7 +1062,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 }
             });
             
-            localStorage.setItem('courseflix_goals_playlist', JSON.stringify(generatedPlaylist));
+            saveGoalsPlaylist(generatedPlaylist);
             renderDashboard();
             showStep('dashboard-view');
         }
@@ -999,7 +1105,7 @@ window.addEventListener('DOMContentLoaded', () => {
             if (draggedIndex !== null && draggedIndex !== targetIndex) {
                 const item = generatedPlaylist.splice(draggedIndex, 1)[0];
                 generatedPlaylist.splice(targetIndex, 0, item);
-                localStorage.setItem('courseflix_goals_playlist', JSON.stringify(generatedPlaylist));
+                saveGoalsPlaylist(generatedPlaylist);
                 renderDashboard();
             }
             return false;
@@ -1117,7 +1223,7 @@ window.addEventListener('DOMContentLoaded', () => {
             });
 
             generatedPlaylist = newPlaylist;
-            localStorage.setItem('courseflix_goals_playlist', JSON.stringify(generatedPlaylist));
+            saveGoalsPlaylist(generatedPlaylist);
             renderDashboard();
         }
 
@@ -1341,23 +1447,190 @@ window.addEventListener('DOMContentLoaded', () => {
             body.appendChild(grid);
         }
 
+        function isGoalLectureCompleted(courseId, lectureId, duration) {
+            const progId = `${courseId}_${lectureId}`;
+            const prog = courseProgress[progId];
+            if (!prog) return false;
+            if (prog.completed) return true;
+            const durSecs = duration && typeof duration === 'number' ? duration : 3600;
+            if (prog.currentTime && prog.currentTime >= durSecs && durSecs > 0) return true;
+            return false;
+        }
+
+        function buildGoalPlaylistEntry(entryCourse, entryLec, chapterObj, lectureNumber, fallbackTitle, fallbackFaculty) {
+            const chName = chapterObj ? chapterObj.rawName : (entryLec.chapter || undefined);
+            let resolvedFaculty = fallbackFaculty;
+            if (!resolvedFaculty || resolvedFaculty === 'Unknown Faculty' || resolvedFaculty === 'N/A Faculty') {
+                resolvedFaculty = chName
+                    ? getSubfolderFacultyName(entryCourse, chName)
+                    : (entryCourse.facultyName || fallbackFaculty);
+            }
+            return {
+                courseId: entryCourse.id,
+                courseTitle: entryCourse.title || entryCourse.name || fallbackTitle,
+                lectureId: entryLec.id,
+                title: entryLec.title || entryLec.name || entryLec.displayName || `Lecture ${lectureNumber}`,
+                duration: entryLec.duration || 3600,
+                chName,
+                facultyName: resolvedFaculty
+            };
+        }
+
         function selectLectureFromModal(course, lec, chapterObj, lectureNumber) {
             if (!currentModalContext) return;
             const playlistIndex = currentModalContext.playlistIndex;
             const currentLec = currentModalContext.currentLec;
+            const fallbackFaculty = currentLec.facultyName || course.facultyName;
 
-            const newLec = {
-                courseId: course.id,
-                courseTitle: course.title || course.name || currentLec.courseTitle,
-                lectureId: lec.id,
-                title: lec.title || lec.name || lec.displayName || `Lecture ${lectureNumber}`,
-                duration: lec.duration || 3600,
-                chName: chapterObj ? chapterObj.rawName : undefined,
-                facultyName: currentLec.facultyName || course.facultyName
+            generatedPlaylist[playlistIndex] = buildGoalPlaylistEntry(
+                course,
+                lec,
+                chapterObj,
+                lectureNumber,
+                currentLec.courseTitle,
+                fallbackFaculty
+            );
+
+            // Build ordered lecture sequence from modal context (chapters in order, then direct lectures)
+            const orderedEntries = [];
+            if (currentModalContext.chapters && currentModalContext.chapters.length > 0) {
+                currentModalContext.chapters.forEach(chObj => {
+                    (chObj.lectures || []).forEach((l, lIdx) => {
+                        orderedEntries.push({
+                            course: chObj.course,
+                            lec: l,
+                            chapterObj: chObj,
+                            lectureNumber: lIdx + 1
+                        });
+                    });
+                });
+            }
+            if (currentModalContext.directLectures && currentModalContext.directLectures.length > 0) {
+                currentModalContext.directLectures.forEach((item, idx) => {
+                    orderedEntries.push({
+                        course: item.course,
+                        lec: item.lecture,
+                        chapterObj: null,
+                        lectureNumber: idx + 1
+                    });
+                });
+            }
+
+            const targetTitle = currentLec.courseTitle || course.title || course.name || 'Subject';
+            const targetFaculty = currentLec.facultyName;
+            const matchingCourseIds = new Set((currentModalContext.matchingCourses || []).map(c => String(c.id)));
+            matchingCourseIds.add(String(course.id));
+            if (currentLec.courseId !== undefined && currentLec.courseId !== null) {
+                matchingCourseIds.add(String(currentLec.courseId));
+            }
+
+            const isSameCourseSlot = (item) => {
+                if (!item) return false;
+                const sameId = item.courseId !== undefined && item.courseId !== null && matchingCourseIds.has(String(item.courseId));
+                const sameTitle = (item.courseTitle || 'Subject') === targetTitle;
+                if (!sameId && !sameTitle) return false;
+                if (
+                    targetFaculty &&
+                    item.facultyName &&
+                    targetFaculty !== 'Unknown Faculty' &&
+                    targetFaculty !== 'N/A Faculty' &&
+                    item.facultyName !== 'Unknown Faculty' &&
+                    item.facultyName !== 'N/A Faculty'
+                ) {
+                    if (item.facultyName !== targetFaculty) return false;
+                }
+                return true;
             };
 
-            generatedPlaylist[playlistIndex] = newLec;
-            localStorage.setItem('courseflix_goals_playlist', JSON.stringify(generatedPlaylist));
+            const isPlaylistSlotCompleted = (item) => {
+                if (!item) return false;
+                if (item.completed) return true;
+                return isGoalLectureCompleted(item.courseId, item.lectureId, item.duration);
+            };
+
+            // Collect subsequent uncompleted slots for this same course/subject to update consecutively
+            const subsequentSlotIndices = [];
+            const earlierUsedKeys = new Set();
+            generatedPlaylist.forEach((item, idx) => {
+                if (!isSameCourseSlot(item)) return;
+                if (idx < playlistIndex) {
+                    earlierUsedKeys.add(`${item.courseId}_${item.lectureId}`);
+                } else if (idx > playlistIndex && !isPlaylistSlotCompleted(item)) {
+                    subsequentSlotIndices.push(idx);
+                }
+            });
+
+            if (subsequentSlotIndices.length > 0 && orderedEntries.length > 0) {
+                let selectedIdx = orderedEntries.findIndex(entry =>
+                    String(entry.course.id) === String(course.id) &&
+                    String(entry.lec.id) === String(lec.id) &&
+                    (!chapterObj || (entry.chapterObj && entry.chapterObj.rawName === chapterObj.rawName))
+                );
+                if (selectedIdx === -1) {
+                    selectedIdx = orderedEntries.findIndex(entry =>
+                        String(entry.course.id) === String(course.id) &&
+                        String(entry.lec.id) === String(lec.id)
+                    );
+                }
+
+                if (selectedIdx !== -1) {
+                    const needed = subsequentSlotIndices.length;
+                    const chosenEntries = [];
+                    const usedKeys = new Set([`${course.id}_${lec.id}`]);
+
+                    // 1. Consecutive uncompleted lectures following the selected lecture (continuing across chapters)
+                    for (let i = selectedIdx + 1; i < orderedEntries.length && chosenEntries.length < needed; i++) {
+                        const entry = orderedEntries[i];
+                        const key = `${entry.course.id}_${entry.lec.id}`;
+                        if (usedKeys.has(key)) continue;
+                        if (!isGoalLectureCompleted(entry.course.id, entry.lec.id, entry.lec.duration)) {
+                            usedKeys.add(key);
+                            chosenEntries.push(entry);
+                        }
+                    }
+
+                    // 2. Wrap around to earlier uncompleted lectures if fewer remain toward the end
+                    for (let i = 0; i < selectedIdx && chosenEntries.length < needed; i++) {
+                        const entry = orderedEntries[i];
+                        const key = `${entry.course.id}_${entry.lec.id}`;
+                        if (usedKeys.has(key) || earlierUsedKeys.has(key)) continue;
+                        if (!isGoalLectureCompleted(entry.course.id, entry.lec.id, entry.lec.duration)) {
+                            usedKeys.add(key);
+                            chosenEntries.push(entry);
+                        }
+                    }
+
+                    // 3. Fallback to consecutive entries if the course has no remaining uncompleted lectures
+                    for (let i = selectedIdx + 1; i < orderedEntries.length && chosenEntries.length < needed; i++) {
+                        const entry = orderedEntries[i];
+                        const key = `${entry.course.id}_${entry.lec.id}`;
+                        if (usedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        chosenEntries.push(entry);
+                    }
+                    for (let i = 0; i < selectedIdx && chosenEntries.length < needed; i++) {
+                        const entry = orderedEntries[i];
+                        const key = `${entry.course.id}_${entry.lec.id}`;
+                        if (usedKeys.has(key) || earlierUsedKeys.has(key)) continue;
+                        usedKeys.add(key);
+                        chosenEntries.push(entry);
+                    }
+
+                    chosenEntries.forEach((entry, offset) => {
+                        const targetPlaylistIdx = subsequentSlotIndices[offset];
+                        generatedPlaylist[targetPlaylistIdx] = buildGoalPlaylistEntry(
+                            entry.course,
+                            entry.lec,
+                            entry.chapterObj,
+                            entry.lectureNumber,
+                            currentLec.courseTitle,
+                            currentLec.facultyName || entry.course.facultyName
+                        );
+                    });
+                }
+            }
+
+            saveGoalsPlaylist(generatedPlaylist);
 
             closeLectureModal();
             renderDashboard();
@@ -1377,11 +1650,18 @@ window.addEventListener('DOMContentLoaded', () => {
             if (seqContainer) seqContainer.innerHTML = '';
 
             const statsContainer = $('playlist-stats-container');
+            const speedCard = $('playback-speed-card');
             if (statsContainer) statsContainer.innerHTML = '';
 
             if (!generatedPlaylist || generatedPlaylist.length === 0) {
+                if (speedCard) speedCard.style.display = 'none';
                 if (upcomingContainer) upcomingContainer.innerHTML = '<div class="empty-state"><i class="fas fa-check-circle"></i><h2>No goals set for today!</h2><p>Click "New Playlist" to create your goals.</p></div>';
                 return;
+            }
+
+            if (speedCard) {
+                speedCard.style.display = 'flex';
+                syncSpeedControlsUI();
             }
 
             renderSubjectOrderBar();
@@ -1405,7 +1685,8 @@ window.addEventListener('DOMContentLoaded', () => {
                 }
             });
 
-            const timeLeftSecs = Math.max(0, totalDuration - totalWatched);
+            const rawTimeLeftSecs = Math.max(0, totalDuration - totalWatched);
+            const timeLeftSecs = rawTimeLeftSecs / (playbackSpeed || 1);
             const timeLeftH = Math.floor(timeLeftSecs / 3600);
             const timeLeftM = Math.floor((timeLeftSecs % 3600) / 60);
             const timeLeftStr = `${timeLeftH}h ${timeLeftM}m`;
@@ -1489,7 +1770,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 let startTimeStr = "Completed";
                 if (!isCompleted) {
                     startTimeStr = formatTime(currentTime);
-                    currentTime = new Date(currentTime.getTime() + (durSecs - watchedTime) * 1000);
+                    currentTime = new Date(currentTime.getTime() + ((durSecs - watchedTime) / (playbackSpeed || 1)) * 1000);
                 }
 
                 // Format duration string
@@ -1500,10 +1781,15 @@ window.addEventListener('DOMContentLoaded', () => {
                 const course = courses.find(c => String(c.id) === String(lec.courseId));
                 let thumbSrc = null;
                 if (course) {
-                    if (lec.chName && course.subCourseData && course.subCourseData[lec.chName] && course.subCourseData[lec.chName].thumbnail) {
-                        thumbSrc = course.subCourseData[lec.chName].thumbnail;
+                    const subData = lec.chName && course.subCourseData ? course.subCourseData[lec.chName] : null;
+                    if (subData && subData.thumbnail) {
+                        thumbSrc = subData.thumbnail;
+                    } else if (subData && subData.thumbnailFilename) {
+                        thumbSrc = `/api/sub_thumbnails/${subData.thumbnailFilename}`;
                     } else if (course.thumbnail) {
                         thumbSrc = course.thumbnail;
+                    } else if (course.thumbnailFilename) {
+                        thumbSrc = `/api/thumbnails/${course.thumbnailFilename}`;
                     }
                 }
 
@@ -1718,6 +2004,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 createNewBtn.onclick = () => {
                     if (confirm("Are you sure you want to delete the current playlist and create a new one?")) {
                         localStorage.removeItem('courseflix_goals_playlist');
+                        pushGoalsStateToServer({ courseflix_goals_playlist: null });
                         generatedPlaylist = [];
                         document.querySelectorAll('.subject-card.selected').forEach(el => el.classList.remove('selected'));
                         renderSubjectsList();
@@ -1740,6 +2027,17 @@ window.addEventListener('DOMContentLoaded', () => {
             document.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape') closeLectureModal();
             });
+
+            const speedSlider = $('goals-speed-slider');
+            if (speedSlider) {
+                speedSlider.oninput = (e) => setGoalsPlaybackSpeed(e.target.value);
+                speedSlider.onchange = (e) => setGoalsPlaybackSpeed(e.target.value);
+            }
+
+            document.querySelectorAll('#goals-speed-presets .speed-preset-btn').forEach(btn => {
+                btn.onclick = () => setGoalsPlaybackSpeed(btn.dataset.speed);
+            });
+            syncSpeedControlsUI();
         }
 
         // --- INIT ---
@@ -1774,6 +2072,33 @@ window.addEventListener('DOMContentLoaded', () => {
                     await loadData();
                     renderSubjectsList();
                 }, 400);
+
+                // Sync goals & speed with Tailscale server (/api/state)
+                try {
+                    const sRes = await fetch('/api/state');
+                    if (sRes.ok) {
+                        const srvState = await sRes.json();
+                        if (srvState && typeof srvState === 'object') {
+                            const localPlaylist = localStorage.getItem('courseflix_goals_playlist');
+                            if (!localPlaylist && srvState.courseflix_goals_playlist) {
+                                localStorage.setItem('courseflix_goals_playlist', srvState.courseflix_goals_playlist);
+                            } else if (localPlaylist && !srvState.courseflix_goals_playlist) {
+                                pushGoalsStateToServer({ courseflix_goals_playlist: localPlaylist });
+                            }
+                            const localSpeed = localStorage.getItem('courseflix_goals_playback_speed');
+                            if (!localSpeed && srvState.courseflix_goals_playback_speed) {
+                                localStorage.setItem('courseflix_goals_playback_speed', srvState.courseflix_goals_playback_speed);
+                                const parsedSpd = parseFloat(srvState.courseflix_goals_playback_speed);
+                                if (!isNaN(parsedSpd) && parsedSpd >= 1 && parsedSpd <= 3) {
+                                    playbackSpeed = parsedSpd;
+                                    syncSpeedControlsUI();
+                                }
+                            } else if (localSpeed && !srvState.courseflix_goals_playback_speed) {
+                                pushGoalsStateToServer({ courseflix_goals_playback_speed: localSpeed });
+                            }
+                        }
+                    }
+                } catch (e) {}
 
                 const saved = localStorage.getItem('courseflix_goals_playlist');
                 if (saved) {

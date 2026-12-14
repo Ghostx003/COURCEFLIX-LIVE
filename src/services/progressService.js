@@ -76,6 +76,46 @@ export async function loadAllProgress(force = false) {
                     courseProgress[item.id] = item;
                 }
             });
+
+            // Two-way sync with Tailscale server (/api/progress)
+            try {
+                const res = await fetch('/api/progress');
+                if (res.ok) {
+                    const srvProgress = await res.json();
+                    if (srvProgress && typeof srvProgress === 'object') {
+                        const toPush = {};
+                        for (const [pid, srvItem] of Object.entries(srvProgress)) {
+                            if (!srvItem || !pid) continue;
+                            const localItem = courseProgress[pid];
+                            const srvTs = srvItem.lastUpdated || (srvItem.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
+                            const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
+                            if (!localItem || srvTs > localTs) {
+                                const merged = { ...(localItem || {}), ...srvItem, id: pid };
+                                courseProgress[pid] = merged;
+                                await repoPutProgress(merged);
+                            }
+                        }
+                        for (const [pid, localItem] of Object.entries(courseProgress)) {
+                            const srvItem = srvProgress[pid];
+                            const srvTs = srvItem?.lastUpdated || (srvItem?.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
+                            const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
+                            if (!srvItem || localTs > srvTs) {
+                                toPush[pid] = localItem;
+                            }
+                        }
+                        if (Object.keys(toPush).length > 0) {
+                            fetch('/api/progress', {
+                                method: 'POST',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({ bulk: toPush })
+                            }).catch(() => {});
+                        }
+                    }
+                }
+            } catch (syncErr) {
+                // Server sync is optional if offline
+            }
+
             courseProgressCache.clear();
             isLoaded = true;
 
@@ -149,15 +189,18 @@ export function calculateCourseProgress(course, forceRecalculate = false, target
 
     // Fast-path: return cached subfolder stats if valid
     if (targetSubfolder) {
-        if (!forceRecalculate && course.subCourseStats && course.subCourseStats[targetSubfolder]) {
+        if (!forceRecalculate && course.subCourseStats && course.subCourseStats[targetSubfolder] && course.subCourseStats[targetSubfolder].activeTotalDuration !== undefined) {
             return course.subCourseStats[targetSubfolder];
         }
     } else {
         // Fast-path: return memory-cached stats
         if (!forceRecalculate && courseProgressCache.has(cId)) {
-            return courseProgressCache.get(cId);
+            const cached = courseProgressCache.get(cId);
+            if (cached && cached.activeTotalDuration !== undefined) {
+                return cached;
+            }
         }
-        if (!forceRecalculate && course.stats) {
+        if (!forceRecalculate && course.stats && course.stats.activeTotalDuration !== undefined) {
             courseProgressCache.set(cId, course.stats);
             return course.stats;
         }
@@ -227,11 +270,11 @@ export function calculateCourseProgress(course, forceRecalculate = false, target
         let isSubfolderIgnored = false;
 
         if (hasIgnoredSubs) {
-            const lectureChapter = (lecture.chapter || 'Main Content').trim().toLowerCase();
+            const lectureChapter = (lecture.chapter || 'Main Content').replace(/\\/g, '/').trim().toLowerCase();
             for (const sub in course.subCourseData) {
                 const subItem = course.subCourseData[sub];
                 if (subItem && (subItem.isIgnored === true || subItem.isIgnored === 'true')) {
-                    const normSub = String(sub).trim().toLowerCase();
+                    const normSub = String(sub).replace(/\\/g, '/').trim().toLowerCase();
                     if (lectureChapter === normSub || lectureChapter.startsWith(normSub + '/')) {
                         isSubfolderIgnored = true;
                         break;
@@ -380,8 +423,17 @@ export async function saveLectureProgress(data) {
 
     data.lastStudiedAt = new Date().toISOString();
 
-    const progressRecord = { ...existing, ...data, id: progressId };
+    const progressRecord = { ...existing, ...data, id: progressId, lastUpdated: Date.now() };
     await repoPutProgress(progressRecord);
+
+    // Sync to Tailscale server
+    try {
+        fetch('/api/progress', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(progressRecord)
+        }).catch(() => {});
+    } catch (e) {}
 
     // Update in-memory stores
     courseProgress[progressId] = progressRecord;
@@ -531,6 +583,10 @@ export async function deleteProgressForCourse(courseId) {
 
 // Bind to window for backward compatibility with unmigrated legacy code
 if (typeof window !== 'undefined') {
+    window.__progressService = {
+        calculateCourseProgress,
+        invalidateCourseProgressCache
+    };
     window.progressService = {
         loadAllProgress,
         getAllProgress,
