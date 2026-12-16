@@ -211,8 +211,24 @@ export default function App() {
                 <img id="doubt-full-img" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="Doubt Screenshot" />
               </div>
               <div className="doubt-full-right">
-                <h3 id="doubt-full-title">Doubt Notes</h3>
-                <textarea id="doubt-full-text" placeholder="Write any extra details or thoughts about this doubt..."></textarea>
+                <div className="doubt-right-header">
+                  <h3>Doubt Details</h3>
+                  <button className="close-doubt-full-btn" title="Minimize / Close"><i className="fas fa-times"></i></button>
+                </div>
+                <div className="doubt-comments-section">
+                  <div>
+                    <h4 style={{"margin":"0 0 8px 0","fontSize":"0.9rem","color":"var(--text-secondary)"}}>Comment</h4>
+                    <textarea id="doubt-comment-input" className="doubt-comment-box" placeholder="Add your query or comment here..."></textarea>
+                  </div>
+                  <div>
+                    <h4 style={{"margin":"0 0 8px 0","fontSize":"0.9rem","color":"var(--text-secondary)"}}>Tags</h4>
+                    <div id="doubt-tags-list" className="doubt-tags-container"></div>
+                    <div className="doubt-add-tag-group">
+                      <input type="text" id="doubt-tag-input" className="doubt-tag-input" placeholder="Add a tag..." />
+                      <button id="add-doubt-tag-btn" className="primary-btn" style={{"padding":"6px 12px"}}><i className="fas fa-plus"></i></button>
+                    </div>
+                  </div>
+                </div>
                 <button id="doubt-save-btn" className="doubt-save-btn">Save Changes</button>
               </div>
             </div>

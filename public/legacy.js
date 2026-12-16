@@ -10356,15 +10356,18 @@ window.initCourseFlix = async function() {
         window.renderDoubtsCourseSelectionView = renderDoubtsCourseSelectionView;
         
         async function renderDoubtsDetailView(courseId, subfolder) {
-            document.getElementById('doubts-list-container').classList.add('hidden');
+            const listContainer = document.getElementById('doubts-list-container');
+            if (listContainer) listContainer.classList.add('hidden');
             const detailContainer = document.getElementById('doubts-detail-container');
-            detailContainer.classList.remove('hidden');
+            if (detailContainer) detailContainer.classList.remove('hidden');
             
             const course = courses.find(c => String(c.id) === String(courseId));
             const subTitle = (subfolder && course) ? ` &raquo; ${getSubfolderDisplayName(course, subfolder)}` : '';
-            document.getElementById('doubts-detail-title').innerHTML = `${course ? course.title : 'Course'}${subTitle}`;
+            const titleEl = document.getElementById('doubts-detail-title');
+            if (titleEl) titleEl.innerHTML = `${course ? course.title : 'Course'}${subTitle}`;
             
             const grid = document.getElementById('doubts-specific-grid');
+            if (!grid) return;
             grid.innerHTML = '';
             
             const allDoubts = await new Promise(r => getStore(DOUBTS_STORE, 'readonly').getAll().onsuccess = e => r(e.target.result));
@@ -10402,16 +10405,21 @@ window.initCourseFlix = async function() {
             if (!d) return;
             activeDoubtId = d.id;
             
-            document.getElementById('doubt-full-img').src = d.image;
-            document.getElementById('doubt-comment-input').value = d.comment || '';
+            const fullImg = document.getElementById('doubt-full-img');
+            if (fullImg) fullImg.src = d.image;
+            const commentInput = document.getElementById('doubt-comment-input');
+            if (commentInput) commentInput.value = d.comment || '';
             renderDoubtTags(d.tags || []);
-            document.getElementById('doubt-tag-input').value = '';
+            const tagInput = document.getElementById('doubt-tag-input');
+            if (tagInput) tagInput.value = '';
             
-            document.getElementById('doubt-full-overlay').classList.remove('hidden');
+            const overlay = document.getElementById('doubt-full-overlay');
+            if (overlay) overlay.classList.remove('hidden');
         }
         
         function renderDoubtTags(tags) {
             const list = document.getElementById('doubt-tags-list');
+            if (!list) return;
             list.innerHTML = tags.map(tag => `
                 <div class="doubt-tag">
                     <span>${tag}</span>
@@ -10423,11 +10431,14 @@ window.initCourseFlix = async function() {
         // Doubts View Event Listeners
         window.addEventListener('storage', (e) => {
             if (e.key === 'doubtsDashboard') {
-                if (!document.getElementById('doubts-detail-container').classList.contains('hidden')) {
-                     const courseId = parseInt(document.querySelector('.doubt-timestamp')?.dataset.c);
-                     if(courseId) renderDoubtsDetailView(courseId, document.querySelector('.doubt-timestamp').dataset.s);
+                const detailContainer = document.getElementById('doubts-detail-container');
+                const listContainer = document.getElementById('doubts-list-container');
+                if (detailContainer && !detailContainer.classList.contains('hidden')) {
+                     const firstTs = document.querySelector('.doubt-timestamp');
+                     const courseId = firstTs?.dataset.c;
+                     if (courseId) renderDoubtsDetailView(courseId, firstTs.dataset.s);
                      else renderDoubtsCourseSelectionView();
-                } else if (!document.getElementById('doubts-list-container').classList.contains('hidden')) {
+                } else if (listContainer && !listContainer.classList.contains('hidden')) {
                      renderDoubtsCourseSelectionView();
                 }
             }
@@ -10485,7 +10496,7 @@ window.initCourseFlix = async function() {
             }
             if (e.target.closest('.enter-doubt-btn')) {
                 const btn = e.target.closest('.enter-doubt-btn');
-                renderDoubtsDetailView(parseInt(btn.dataset.c), btn.dataset.s);
+                renderDoubtsDetailView(btn.dataset.c, btn.dataset.s);
             }
             if (e.target.closest('#back-to-doubts-grid')) {
                 renderDoubtsCourseSelectionView();

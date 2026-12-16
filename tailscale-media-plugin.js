@@ -386,26 +386,25 @@ export function tailscaleSyncPlugin() {
     loadCatalogFromDisk();
     autoSeedCatalogIfEmpty();
 
-    return {
-        name: 'tailscale-media-sync-server',
-        configureServer(server) {
-            const netInfo = getTailscaleInfo();
+    const attachApiMiddleware = (server, port) => {
+        const netInfo = getTailscaleInfo();
+        const activePort = port || netInfo.port;
 
-            console.log('\n========================================================================');
-            console.log('  🚀 CourseFlix Tailscale & Multi-Device Streaming Server is Active!');
-            console.log('');
-            console.log('  🌐 Tailscale Network (Watch from Phone, Tablet, or any Device):');
-            console.log(`     👉 http://${netInfo.tailscaleIp}:${netInfo.port}`);
-            console.log(`     👉 http://${netInfo.tailscaleHostname}:${netInfo.port}`);
-            console.log('');
-            console.log('  💻 Localhost (This PC):');
-            console.log(`     👉 http://localhost:${netInfo.port}`);
-            if (netInfo.localIps.length > 0) {
-                console.log(`     👉 http://${netInfo.localIps[0]}:${netInfo.port} (Local Wi-Fi)`);
-            }
-            console.log('========================================================================\n');
+        console.log('\n========================================================================');
+        console.log('  🚀 CourseFlix Tailscale & Multi-Device Streaming Server is Active!');
+        console.log('');
+        console.log('  🌐 Tailscale Network (Watch from Phone, Tablet, or any Device):');
+        console.log(`     👉 http://${netInfo.tailscaleIp}:${activePort}`);
+        console.log(`     👉 http://${netInfo.tailscaleHostname}:${activePort}`);
+        console.log('');
+        console.log('  💻 Localhost (This PC):');
+        console.log(`     👉 http://localhost:${activePort}`);
+        if (netInfo.localIps.length > 0) {
+            console.log(`     👉 http://${netInfo.localIps[0]}:${activePort} (Local Wi-Fi)`);
+        }
+        console.log('========================================================================\n');
 
-            server.middlewares.use(async (req, res, next) => {
+        server.middlewares.use(async (req, res, next) => {
                 const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 
                 // Enable CORS for all API calls
@@ -1095,6 +1094,15 @@ export function tailscaleSyncPlugin() {
 
                 next();
             });
+    };
+
+    return {
+        name: 'tailscale-media-sync-server',
+        configureServer(server) {
+            attachApiMiddleware(server, server.config?.server?.port || 5173);
+        },
+        configurePreviewServer(server) {
+            attachApiMiddleware(server, server.config?.preview?.port || 4173);
         }
     };
 }
