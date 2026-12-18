@@ -289,6 +289,7 @@ window.initCourseFlix = async function() {
         }
 
         function setMasterPlayerState(mode, courseId = null, topicPath = '', playlistId = null) {
+            const visibleChapters = mode === 'playlist' ? getFilteredSortedMasterPlaylistChapters() : [];
             const state = {
                 mode,
                 courseId,
@@ -296,7 +297,9 @@ window.initCourseFlix = async function() {
                 playlistId: playlistId || null,
                 subjects: mode === 'playlist' ? getMasterPlaylistAvailableSubjects() : [],
                 sortMode: mode === 'playlist' ? masterPlaylistSortMode : 'default',
-                selectedSubjects: mode === 'playlist' ? [...masterPlaylistSelectedSubjects] : []
+                selectedSubjects: mode === 'playlist' ? [...masterPlaylistSelectedSubjects] : [],
+                totalTopics: mode === 'playlist' ? masterPlaylistBaseChapters.length : 0,
+                visibleTopics: mode === 'playlist' ? visibleChapters.length : 0
             };
             window.__masterSubjectPlayerState = state;
             window.dispatchEvent(new CustomEvent('master-subject:player-state', { detail: state }));
@@ -3825,6 +3828,19 @@ window.initCourseFlix = async function() {
             }
             renderMasterPlaylistChaptersDOM({ preserveOpenChapters: true });
             setMasterPlayerState('playlist', currentCourse?.id, '', currentMasterPlaylistId);
+        };
+
+        window.toggleAllMasterPlaylistChapters = function(expand) {
+            if (!isMasterPlaylistMode || !chapterListDiv) return;
+            const chapters = chapterListDiv.querySelectorAll('.chapter');
+            chapters.forEach(chEl => {
+                if (expand) {
+                    ensureChapterLecturesRendered(chEl);
+                    chEl.classList.add('open');
+                } else {
+                    chEl.classList.remove('open');
+                }
+            });
         };
 
         window.renderMasterTopicPlayer = renderMasterTopicPlayer;

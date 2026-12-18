@@ -17,11 +17,13 @@ export default function MasterPlayerTopicSidebar() {
     const [savedTopics, setSavedTopics] = useState(() => loadMasterSubjectTopics());
     const [progressTick, setProgressTick] = useState(0);
     const [isCollapsed, setIsCollapsed] = useState(true);
+    const [topicQuery, setTopicQuery] = useState('');
 
     // Start minimized whenever entering or switching topics so the topic video playlist stays expanded & prominent
     useEffect(() => {
         if (playerState?.mode === 'topic') {
             setIsCollapsed(true);
+            setTopicQuery('');
         }
     }, [playerState?.mode, playerState?.courseId, playerState?.topicPath]);
 
@@ -62,9 +64,17 @@ export default function MasterPlayerTopicSidebar() {
 
     // Group resolved topics by Subject Name preserving order
     const subjectGroups = useMemo(() => {
+        const q = topicQuery.trim().toLowerCase();
         const groups = [];
         const map = new Map();
         resolvedTopics.forEach(topic => {
+            if (q) {
+                const match =
+                    (topic.topicName || '').toLowerCase().includes(q) ||
+                    (topic.subjectName || '').toLowerCase().includes(q) ||
+                    (topic.teacherName || '').toLowerCase().includes(q);
+                if (!match) return;
+            }
             const key = topic.subjectName || 'Subject';
             if (!map.has(key)) {
                 const group = { subjectName: key, topics: [] };
@@ -74,7 +84,7 @@ export default function MasterPlayerTopicSidebar() {
             map.get(key).topics.push(topic);
         });
         return groups;
-    }, [resolvedTopics]);
+    }, [resolvedTopics, topicQuery]);
 
     if (playerState?.mode !== 'topic' || resolvedTopics.length === 0) {
         return null;
@@ -108,44 +118,77 @@ export default function MasterPlayerTopicSidebar() {
             </button>
 
             {!isCollapsed && (
-                <div className="master-player-topics-list">
-                    {subjectGroups.map(group => (
-                        <div key={group.subjectName} className="master-player-subject-group">
-                            <div className="master-player-subject-label">
-                                <i className="fas fa-book-open"></i>
-                                <span>{group.subjectName}</span>
-                            </div>
-                            <div className="master-player-topic-items">
-                                {group.topics.map(topic => {
-                                    const isActive =
-                                        String(playerState.courseId) === String(topic.courseId) &&
-                                        String(playerState.topicPath || '') === String(topic.topicPath || '');
-                                    const pct = Math.round(topic.stats?.percentage || 0);
-                                    return (
-                                        <button
-                                            key={topic.id}
-                                            type="button"
-                                            className={`master-player-topic-btn ${isActive ? 'active' : ''}`}
-                                            onClick={() => handleSwitchTopic(topic)}
-                                        >
-                                            <div className="master-player-topic-main">
-                                                <span className="master-player-topic-name" title={topic.topicName}>
-                                                    {topic.topicName}
-                                                </span>
-                                                <span className="master-player-topic-teacher">
-                                                    {topic.teacherName}
-                                                </span>
-                                            </div>
-                                            <span className="master-player-topic-progress">
-                                                {topic.stats?.completed || 0}/{topic.stats?.total || 0} ({pct}%)
-                                            </span>
-                                        </button>
-                                    );
-                                })}
+                <>
+                    {resolvedTopics.length > 5 && (
+                        <div className="master-player-topics-search-wrap">
+                            <div className="master-mini-search compact">
+                                <i className="fas fa-search"></i>
+                                <input
+                                    type="text"
+                                    placeholder="Jump to topic or subject..."
+                                    value={topicQuery}
+                                    onChange={(e) => setTopicQuery(e.target.value)}
+                                />
                             </div>
                         </div>
-                    ))}
-                </div>
+                    )}
+
+                    <div className="master-player-topics-list">
+                        {subjectGroups.length === 0 ? (
+                            <p style={{ margin: '10px 6px', fontSize: '0.78rem', color: 'var(--text-secondary)', textAlign: 'center' }}>
+                                No matching topics found.
+                            </p>
+                        ) : (
+                            subjectGroups.map(group => (
+                                <div key={group.subjectName} className="master-player-subject-group">
+                                    <div className="master-player-subject-label">
+                                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+                                            <i className="fas fa-book-open"></i>
+                                            <span>{group.subjectName}</span>
+                                        </span>
+                                        <span className="master-player-subject-count">{group.topics.length}</span>
+                                    </div>
+                                    <div className="master-player-topic-items">
+                                        {group.topics.map(topic => {
+                                            const isActive =
+                                                String(playerState.courseId) === String(topic.courseId) &&
+                                                String(playerState.topicPath || '') === String(topic.topicPath || '');
+                                            const pct = Math.round(topic.stats?.percentage || 0);
+                                            return (
+                                                <button
+                                                    key={topic.id}
+                                                    type="button"
+                                                    className={`master-player-topic-btn ${isActive ? 'active' : ''}`}
+                                                    onClick={() => handleSwitchTopic(topic)}
+                                                >
+                                                    <div className="master-player-topic-row-top">
+                                                        <div className="master-player-topic-main">
+                                                            <span className="master-player-topic-name" title={topic.topicName}>
+                                                                {topic.topicName}
+                                                            </span>
+                                                            <span className="master-player-topic-teacher">
+                                                                {topic.teacherName}
+                                                            </span>
+                                                        </div>
+                                                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                                                            {isActive && <span className="master-active-dot-pill">PLAYING</span>}
+                                                            <span className="master-player-topic-progress">
+                                                                {topic.stats?.completed || 0}/{topic.stats?.total || 0} ({pct}%)
+                                                            </span>
+                                                        </div>
+                                                    </div>
+                                                    <div className="master-player-topic-mini-bar">
+                                                        <div style={{ width: `${pct}%` }}></div>
+                                                    </div>
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                </>
             )}
         </div>
     );

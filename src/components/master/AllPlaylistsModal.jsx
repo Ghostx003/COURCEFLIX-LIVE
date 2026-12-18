@@ -312,13 +312,16 @@ export default function AllPlaylistsModal({
                                                     <i className="fas fa-video"></i> {stats.remainingLectures} left / {stats.totalLectures}
                                                 </span>
                                                 <span>&bull;</span>
-                                                <span title="Remaining duration of uncompleted videos">
+                                                <span className="master-remaining-pill" title="Remaining duration of uncompleted videos">
                                                     <i className="far fa-clock"></i> {formatDuration(stats.remainingDuration)} left
                                                 </span>
-                                                <span>&bull;</span>
                                                 <span style={{ color: 'var(--accent-primary)', fontWeight: 700 }}>
                                                     {stats.percentage}%
                                                 </span>
+                                            </div>
+
+                                            <div className="master-playlist-row-progress">
+                                                <div style={{ width: `${Math.min(100, stats.percentage || 0)}%` }}></div>
                                             </div>
 
                                             <div className="master-playlist-link-row">

@@ -72,12 +72,17 @@ export default function MasterTopicCard({
                         <span className="master-card-pct-pill">{pct}%</span>
                     </div>
 
-                    <p className="course-meta">{stats.total} video{stats.total === 1 ? '' : 's'}</p>
+                    <p className="course-meta">
+                        <span className="master-card-video-pill">{stats.total} video{stats.total === 1 ? '' : 's'}</span>
+                    </p>
 
-                    <div className="course-duration-wrapper">
-                        <div className="course-duration">
-                            {formatDuration(stats.totalDuration)} total &bull; {formatDuration(stats.completedDuration)} done &bull; {formatDuration(stats.remainingDuration)} left
-                        </div>
+                    <div className="course-duration-wrapper master-duration-row">
+                        <span className="master-remaining-pill" title="Remaining duration left">
+                            <i className="far fa-clock"></i> {formatDuration(stats.remainingDuration)} left
+                        </span>
+                        <span className="master-total-muted">
+                            / {formatDuration(stats.totalDuration)} total
+                        </span>
                     </div>
                 </div>
 
