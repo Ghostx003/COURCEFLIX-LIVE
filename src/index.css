@@ -6101,3 +6101,65 @@ select option, select optgroup {
     border-color: var(--accent-primary);
     color: var(--text-primary);
 }
+
+/* =========================================================
+   In-Player Master Playlist Sort & Subject Filter Controls
+   ========================================================= */
+.master-player-playlist-controls {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--border-primary);
+    background: var(--bg-secondary);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.master-player-playlist-sort-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.master-player-control-label {
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.master-player-control-label i {
+    color: var(--accent-primary);
+}
+
+.master-player-playlist-select {
+    flex: 1;
+    min-width: 0;
+    padding: 5px 8px;
+    border-radius: 8px;
+    border: 1px solid var(--border-secondary);
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    outline: none;
+}
+
+.master-player-playlist-select:focus {
+    border-color: var(--accent-primary);
+}
+
+.master-player-playlist-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.master-filter-chip.compact {
+    padding: 3px 9px;
+    font-size: 0.72rem;
+}

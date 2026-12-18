@@ -10,6 +10,7 @@ import {
     getMasterPlaylistUrl,
     loadMasterPlaylist,
     loadSavedMasterPlaylists,
+    MASTER_PLAYLIST_SORT_OPTIONS,
     saveMasterPlaylist,
     sortMasterTopics,
     toggleSubjectFilter
@@ -36,6 +37,8 @@ export default function MakePlaylistModal({
     const [savedPlaylistsCount, setSavedPlaylistsCount] = useState(0);
     const [selectedSubjects, setSelectedSubjects] = useState([]);
     const [sortMode, setSortMode] = useState('default');
+    const [previewSelectedSubjects, setPreviewSelectedSubjects] = useState([]);
+    const [previewSortMode, setPreviewSortMode] = useState('default');
 
     const topicMap = useMemo(() => {
         const m = new Map();
@@ -70,6 +73,8 @@ export default function MakePlaylistModal({
         setGeneratedItems([]);
         setGeneratedEntry(null);
         setExpandedGroups(new Set());
+        setPreviewSelectedSubjects([]);
+        setPreviewSortMode('default');
 
         setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
     }, [isOpen, topics]);
@@ -184,6 +189,8 @@ export default function MakePlaylistModal({
         setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
         // All topics start minimized after playlist creation
         setExpandedGroups(new Set());
+        setPreviewSelectedSubjects([]);
+        setPreviewSortMode('default');
         setStep('preview');
         showToast(`Playlist "${entry.name}" saved!`);
     };
@@ -240,28 +247,61 @@ export default function MakePlaylistModal({
     };
 
     // Group generated items sequentially for clean preview display (summing ONLY uncompleted videos left)
-    const groupedPreview = [];
+    const groupedPreviewRaw = [];
     generatedItems.forEach(item => {
         const prog = getLectureProgress(item.courseId, item.lectureId);
         const isDone = !!(prog && prog.completed);
         const itemRemainingDur = isDone ? 0 : (item.duration || 0);
-        const lastGroup = groupedPreview[groupedPreview.length - 1];
+        const subjectLabel = (
+            item.subjectName
+            || (typeof item.courseTitle === 'string' && item.courseTitle.includes(' — ')
+                ? item.courseTitle.split(' — ')[0]
+                : 'Subject')
+        ).trim();
+        const lastGroup = groupedPreviewRaw[groupedPreviewRaw.length - 1];
         if (lastGroup && lastGroup.groupKey === item.groupKey) {
             lastGroup.items.push({ ...item, isDone });
             lastGroup.remainingDuration += itemRemainingDur;
             if (!isDone) lastGroup.remainingCount += 1;
+            else lastGroup.completedCount += 1;
         } else {
-            groupedPreview.push({
-                instanceKey: `${item.groupKey}_${groupedPreview.length}`,
+            groupedPreviewRaw.push({
+                instanceKey: `${item.groupKey}_${groupedPreviewRaw.length}`,
                 groupKey: item.groupKey,
-                title: item.courseTitle,
+                subjectName: subjectLabel,
                 teacherName: item.facultyName,
+                topicName: item.topicName || item.courseTitle,
+                title: item.courseTitle,
+                _originalIndex: groupedPreviewRaw.length,
                 remainingDuration: itemRemainingDur,
                 remainingCount: isDone ? 0 : 1,
+                completedCount: isDone ? 1 : 0,
                 items: [{ ...item, isDone }]
             });
         }
     });
+
+    const previewSubjects = Array.from(new Set(groupedPreviewRaw.map(g => g.subjectName).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    const filteredPreviewGroups = groupedPreviewRaw
+        .map(g => {
+            const sourceStats = topicMap.get(g.groupKey)?.stats;
+            const totalCount = sourceStats?.total ?? g.items.length;
+            const completedCount = sourceStats?.completed ?? g.completedCount;
+            const pct = sourceStats?.percentage ?? (totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0);
+            return {
+                ...g,
+                stats: {
+                    remainingDuration: g.remainingDuration,
+                    completed: completedCount,
+                    percentage: pct
+                }
+            };
+        })
+        .filter(g => previewSelectedSubjects.length === 0 || previewSelectedSubjects.includes(g.subjectName));
+
+    const groupedPreview = previewSortMode === 'playlist_order'
+        ? filteredPreviewGroups
+        : sortMasterTopics(filteredPreviewGroups, previewSortMode);
 
     const existingActivePlaylist = loadMasterPlaylist();
 
@@ -528,6 +568,19 @@ export default function MakePlaylistModal({
                                 </button>
                             </div>
                         </div>
+
+                        {groupedPreviewRaw.length > 0 && (
+                            <SubjectFilterChips
+                                subjects={previewSubjects}
+                                selectedSubjects={previewSelectedSubjects}
+                                onToggleSubject={(sub) => setPreviewSelectedSubjects(prev => toggleSubjectFilter(prev, sub))}
+                                onClearAll={() => setPreviewSelectedSubjects([])}
+                                sortMode={previewSortMode}
+                                onSortChange={setPreviewSortMode}
+                                sortOptions={MASTER_PLAYLIST_SORT_OPTIONS}
+                                compact
+                            />
+                        )}
 
                         <div className="master-playlist-preview-list">
                             {groupedPreview.map((group, gIdx) => {

@@ -557,6 +557,15 @@ export const MASTER_SORT_OPTIONS = [
     { value: 'completed_asc', label: 'Least Completed First' }
 ];
 
+export const MASTER_PLAYLIST_SORT_OPTIONS = [
+    { value: 'default', label: 'Default (Subject-wise)' },
+    { value: 'playlist_order', label: 'Saved Playlist Order' },
+    { value: 'length_desc', label: 'Remaining Length: High to Low' },
+    { value: 'length_asc', label: 'Remaining Length: Low to High' },
+    { value: 'completed_desc', label: 'Most Completed First' },
+    { value: 'completed_asc', label: 'Least Completed First' }
+];
+
 export function computePlaylistProgress(items = []) {
     const totalLectures = Array.isArray(items) ? items.length : 0;
     let completedLectures = 0;

@@ -276,9 +276,28 @@ window.initCourseFlix = async function() {
         let isMasterTopicMode = false;
         let isMasterPlaylistMode = false;
         let currentMasterPlaylistId = null;
+        let masterPlaylistBaseChapters = [];
+        let masterPlaylistSortMode = 'default';
+        let masterPlaylistSelectedSubjects = [];
+
+        function getMasterPlaylistAvailableSubjects() {
+            const set = new Set();
+            (masterPlaylistBaseChapters || []).forEach(ch => {
+                if (ch && ch._subjectName) set.add(ch._subjectName);
+            });
+            return Array.from(set).sort((a, b) => a.localeCompare(b));
+        }
 
         function setMasterPlayerState(mode, courseId = null, topicPath = '', playlistId = null) {
-            const state = { mode, courseId, topicPath: topicPath || '', playlistId: playlistId || null };
+            const state = {
+                mode,
+                courseId,
+                topicPath: topicPath || '',
+                playlistId: playlistId || null,
+                subjects: mode === 'playlist' ? getMasterPlaylistAvailableSubjects() : [],
+                sortMode: mode === 'playlist' ? masterPlaylistSortMode : 'default',
+                selectedSubjects: mode === 'playlist' ? [...masterPlaylistSelectedSubjects] : []
+            };
             window.__masterSubjectPlayerState = state;
             window.dispatchEvent(new CustomEvent('master-subject:player-state', { detail: state }));
         }
@@ -1441,6 +1460,10 @@ window.initCourseFlix = async function() {
 
         // --- View Switching & Rendering ---
         function switchView(viewId, pushState = true) {
+            if (typeof window.switchView === 'function') {
+                window.switchView(viewId, pushState);
+                return;
+            }
             const activeEl = document.querySelector('.view.active');
             const prevView = activeEl ? (activeEl.id === 'dashboard-view-el' ? 'dashboard-view' : activeEl.id) : 'dashboard-view';
 
@@ -3080,6 +3103,9 @@ window.initCourseFlix = async function() {
             isMasterTopicMode = false;
             isMasterPlaylistMode = false;
             currentMasterPlaylistId = null;
+            masterPlaylistBaseChapters = [];
+            masterPlaylistSortMode = 'default';
+            masterPlaylistSelectedSubjects = [];
             setMasterPlayerState(null);
 
             currentCourse = courses.find(c => String(c.id) === String(courseId));
@@ -3209,6 +3235,9 @@ window.initCourseFlix = async function() {
             isMasterTopicMode = false;
             isMasterPlaylistMode = false;
             currentMasterPlaylistId = null;
+            masterPlaylistBaseChapters = [];
+            masterPlaylistSortMode = 'default';
+            masterPlaylistSelectedSubjects = [];
             setMasterPlayerState(null);
             currentCourse = courses.find(c => c.id === parseInt(courseId));
             if (!currentCourse) return;
@@ -3352,6 +3381,9 @@ window.initCourseFlix = async function() {
             isMasterTopicMode = false;
             isMasterPlaylistMode = false;
             currentMasterPlaylistId = null;
+            masterPlaylistBaseChapters = [];
+            masterPlaylistSortMode = 'default';
+            masterPlaylistSelectedSubjects = [];
             setMasterPlayerState(null);
             currentCalendarLectures = chaptersToDisplay.flatMap(ch => ch.lectures);
             updateMenuProgress();
@@ -3371,6 +3403,9 @@ window.initCourseFlix = async function() {
             isMasterTopicMode = false;
             isMasterPlaylistMode = false;
             currentMasterPlaylistId = null;
+            masterPlaylistBaseChapters = [];
+            masterPlaylistSortMode = 'default';
+            masterPlaylistSelectedSubjects = [];
             setMasterPlayerState(null);
             currentStudyTogetherStatus = status;
 
@@ -3546,6 +3581,9 @@ window.initCourseFlix = async function() {
             }
 
             currentMasterPlaylistId = matchedPlaylistEntry ? matchedPlaylistEntry.id : (playlistId || null);
+            masterPlaylistBaseChapters = [];
+            masterPlaylistSortMode = 'default';
+            masterPlaylistSelectedSubjects = [];
 
             const targetCourseId = courseId || masterPlaylist[0]?.courseId;
             currentCourse = courses.find(c => String(c.id) === String(targetCourseId)) || courses[0] || null;
@@ -3556,7 +3594,6 @@ window.initCourseFlix = async function() {
 
             currentSubfolder = null;
             window.currentCourse = currentCourse;
-            setMasterPlayerState('playlist', currentCourse.id, '', currentMasterPlaylistId);
 
             switchView('player-view');
             if (currentMasterPlaylistId) {
@@ -3580,16 +3617,28 @@ window.initCourseFlix = async function() {
                 return;
             }
 
-            // Preserve the user's exact topic sequence sequentially (using groupKey so distinct topics stay separate)
+            // Build topic chapters (and annotate subjectName + originalIndex for sorting/filtering)
             const chaptersToDisplay = [];
             masterPlaylist.forEach(item => {
                 const groupKey = item.groupKey || item.courseTitle || 'Topic';
                 let ch = chaptersToDisplay[chaptersToDisplay.length - 1];
+                const originalCourse = courses.find(c => String(c.id) === String(item.courseId));
+                const subjectName = (
+                    item.subjectName
+                    || (typeof item.courseTitle === 'string' && item.courseTitle.includes(' — ')
+                        ? item.courseTitle.split(' — ')[0]
+                        : (originalCourse?.title || ''))
+                ).trim();
                 if (!ch || ch._groupKey !== groupKey) {
-                    ch = { name: item.courseTitle || 'Topic', _groupKey: groupKey, lectures: [] };
+                    ch = {
+                        name: item.courseTitle || 'Topic',
+                        _groupKey: groupKey,
+                        _subjectName: subjectName || 'Subject',
+                        _originalIndex: chaptersToDisplay.length,
+                        lectures: []
+                    };
                     chaptersToDisplay.push(ch);
                 }
-                const originalCourse = courses.find(c => String(c.id) === String(item.courseId));
                 if (originalCourse) {
                     let fullLecture;
                     if (originalCourse.lectures) {
@@ -3617,10 +3666,10 @@ window.initCourseFlix = async function() {
                 }
             });
 
+            masterPlaylistBaseChapters = chaptersToDisplay;
             isGoalsMode = true;
-            renderChapterList(chaptersToDisplay, lectureIdToPlay?.toString(), { collapsedByDefault: true, remainingDurationOnly: true });
-            currentGoalsLectures = chaptersToDisplay.flatMap(ch => ch.lectures);
-            updateMenuProgress();
+            setMasterPlayerState('playlist', currentCourse.id, '', currentMasterPlaylistId);
+            renderMasterPlaylistChaptersDOM({ preserveOpenChapters: false, lectureIdToHighlight: lectureIdToPlay?.toString() });
 
             let liToPlay = null;
             if (lectureIdToPlay !== null && lectureIdToPlay !== undefined) {
@@ -3632,6 +3681,117 @@ window.initCourseFlix = async function() {
             }
             if (liToPlay) await playVideo(liToPlay, null);
         }
+
+        function computeMasterChapterMetrics(ch) {
+            let total = 0;
+            let completed = 0;
+            let totalDuration = 0;
+            let completedDuration = 0;
+            (ch.lectures || []).forEach(lect => {
+                total++;
+                const dur = lect.duration || 0;
+                totalDuration += dur;
+                const actualCourseId = lect.overrideCourseId || (currentCourse ? currentCourse.id : null);
+                const p = actualCourseId ? getLectureProgress(actualCourseId, lect.id) : null;
+                if (p && p.completed) {
+                    completed++;
+                    completedDuration += dur;
+                }
+            });
+            return {
+                total,
+                completed,
+                remainingDuration: Math.max(0, totalDuration - completedDuration),
+                percentage: total > 0 ? Math.round((completed / total) * 100) : 0
+            };
+        }
+
+        function getFilteredSortedMasterPlaylistChapters() {
+            let list = Array.isArray(masterPlaylistBaseChapters) ? [...masterPlaylistBaseChapters] : [];
+            if (masterPlaylistSelectedSubjects.length > 0) {
+                list = list.filter(ch => masterPlaylistSelectedSubjects.includes(ch._subjectName));
+            }
+            const bySubject = (a, b) => {
+                const subCmp = (a._subjectName || '').localeCompare(b._subjectName || '');
+                if (subCmp !== 0) return subCmp;
+                return (a._originalIndex || 0) - (b._originalIndex || 0);
+            };
+            const withMetrics = list.map(ch => ({ ch, m: computeMasterChapterMetrics(ch) }));
+            switch (masterPlaylistSortMode) {
+                case 'playlist_order':
+                    return withMetrics.sort((a, b) => (a.ch._originalIndex || 0) - (b.ch._originalIndex || 0)).map(x => x.ch);
+                case 'length_desc':
+                    return withMetrics.sort((a, b) => (b.m.remainingDuration - a.m.remainingDuration) || bySubject(a.ch, b.ch)).map(x => x.ch);
+                case 'length_asc':
+                    return withMetrics.sort((a, b) => (a.m.remainingDuration - b.m.remainingDuration) || bySubject(a.ch, b.ch)).map(x => x.ch);
+                case 'completed_desc':
+                    return withMetrics.sort((a, b) => (b.m.percentage - a.m.percentage) || (b.m.completed - a.m.completed) || bySubject(a.ch, b.ch)).map(x => x.ch);
+                case 'completed_asc':
+                    return withMetrics.sort((a, b) => (a.m.percentage - b.m.percentage) || (b.m.remainingDuration - a.m.remainingDuration) || bySubject(a.ch, b.ch)).map(x => x.ch);
+                case 'default':
+                default:
+                    return withMetrics.sort((a, b) => bySubject(a.ch, b.ch)).map(x => x.ch);
+            }
+        }
+
+        function renderMasterPlaylistChaptersDOM(options = {}) {
+            if (!isMasterPlaylistMode || !chapterListDiv) return;
+            const preserveOpen = !!options.preserveOpenChapters;
+            const openGroupKeys = new Set();
+            if (preserveOpen) {
+                chapterListDiv.querySelectorAll('.chapter.open').forEach(chEl => {
+                    if (chEl.dataset.groupKey) openGroupKeys.add(chEl.dataset.groupKey);
+                    else if (chEl.dataset.chapterName) openGroupKeys.add(chEl.dataset.chapterName);
+                });
+            }
+            const activeLectureId = options.lectureIdToHighlight || (currentLectureLi ? currentLectureLi.dataset.lectureId : null);
+            const activeCourseId = currentLectureLi ? (currentLectureLi.dataset.courseId || currentCourse?.id) : null;
+
+            const chaptersToRender = getFilteredSortedMasterPlaylistChapters();
+            renderChapterList(chaptersToRender, activeLectureId?.toString(), {
+                collapsedByDefault: !preserveOpen,
+                remainingDurationOnly: true
+            });
+
+            if (preserveOpen) {
+                chapterListDiv.querySelectorAll('.chapter').forEach(chEl => {
+                    const key = chEl.dataset.groupKey || chEl.dataset.chapterName;
+                    if (key && openGroupKeys.has(key)) {
+                        chEl.classList.add('open');
+                    } else {
+                        chEl.classList.remove('open');
+                    }
+                });
+            }
+
+            if (activeLectureId) {
+                const matchingLi = (activeCourseId
+                    ? chapterListDiv.querySelector(`li[data-course-id="${activeCourseId}"][data-lecture-id="${activeLectureId}"]`)
+                    : null) || chapterListDiv.querySelector(`li[data-lecture-id="${activeLectureId}"]`);
+                if (matchingLi) {
+                    chapterListDiv.querySelectorAll('li.playing, li.active').forEach(el => {
+                        el.classList.remove('playing', 'active');
+                    });
+                    matchingLi.classList.add('playing', 'active');
+                    currentLectureLi = matchingLi;
+                }
+            }
+
+            currentGoalsLectures = chaptersToRender.flatMap(ch => ch.lectures);
+            updateMenuProgress();
+        }
+
+        window.updateMasterPlaylistViewOptions = function({ sortMode, selectedSubjects } = {}) {
+            if (!isMasterPlaylistMode) return;
+            if (typeof sortMode === 'string') {
+                masterPlaylistSortMode = sortMode;
+            }
+            if (Array.isArray(selectedSubjects)) {
+                masterPlaylistSelectedSubjects = [...selectedSubjects];
+            }
+            renderMasterPlaylistChaptersDOM({ preserveOpenChapters: true });
+            setMasterPlayerState('playlist', currentCourse?.id, '', currentMasterPlaylistId);
+        };
 
         window.renderMasterTopicPlayer = renderMasterTopicPlayer;
         window.renderMasterPlaylistPlayer = renderMasterPlaylistPlayer;
@@ -3649,6 +3809,7 @@ window.initCourseFlix = async function() {
                  const chapterDiv = document.createElement('div');
                  chapterDiv.className = collapsedByDefault ? 'chapter' : 'chapter open';
                  chapterDiv.dataset.chapterName = chapter.name;
+                 if (chapter._groupKey) chapterDiv.dataset.groupKey = chapter._groupKey;
                  chapterDiv.draggable = !isGoalsMode;
 
                  const chapterDuration = chapter.lectures.reduce((sum, lect) => {
@@ -5411,6 +5572,9 @@ window.initCourseFlix = async function() {
             isMasterTopicMode = false;
             isMasterPlaylistMode = false;
             currentMasterPlaylistId = null;
+            masterPlaylistBaseChapters = [];
+            masterPlaylistSortMode = 'default';
+            masterPlaylistSelectedSubjects = [];
             setMasterPlayerState(null);
             if (targetView === 'master-subject-view') {
                 switchView('master-subject-view');

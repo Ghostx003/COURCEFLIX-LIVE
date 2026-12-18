@@ -1,6 +1,7 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import FloatingTimer from './FloatingTimer';
 import MasterPlayerTopicSidebar from '../master/MasterPlayerTopicSidebar';
+import MasterPlayerPlaylistControls from '../master/MasterPlayerPlaylistControls';
 
 const PlayerView = memo(function PlayerView() {
   const wrapperRef = useRef(null);
@@ -177,6 +178,7 @@ const PlayerView = memo(function PlayerView() {
                 </div>
             </div>
             <MasterPlayerTopicSidebar />
+            <MasterPlayerPlaylistControls />
             <div id="chapter-list"></div>
         </div>
         <div className="player-content-wrapper">
