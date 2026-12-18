@@ -3551,7 +3551,7 @@ window.initCourseFlix = async function() {
             });
 
             isGoalsMode = true;
-            renderChapterList(chaptersToDisplay, lectureIdToPlay?.toString());
+            renderChapterList(chaptersToDisplay, lectureIdToPlay?.toString(), { collapsedByDefault: true });
             currentGoalsLectures = chaptersToDisplay.flatMap(ch => ch.lectures);
             updateMenuProgress();
 
@@ -3569,7 +3569,8 @@ window.initCourseFlix = async function() {
         window.renderMasterTopicPlayer = renderMasterTopicPlayer;
         window.renderMasterPlaylistPlayer = renderMasterPlaylistPlayer;
 
-        function renderChapterList(chaptersToDisplay, lectureIdToPlay = null) {
+        function renderChapterList(chaptersToDisplay, lectureIdToPlay = null, options = {}) {
+             const collapsedByDefault = !!(options && options.collapsedByDefault);
              chapterListDiv.innerHTML = '';
              if (!chaptersToDisplay || chaptersToDisplay.length === 0 || (chaptersToDisplay.length === 1 && chaptersToDisplay[0].lectures.length === 0)) {
                  chapterListDiv.innerHTML = `<p id="no-content-message">No lectures found for this course or filter.</p>`;
@@ -3578,7 +3579,7 @@ window.initCourseFlix = async function() {
             
              chaptersToDisplay.forEach((chapter) => {
                  const chapterDiv = document.createElement('div');
-                 chapterDiv.className = 'chapter open';
+                 chapterDiv.className = collapsedByDefault ? 'chapter' : 'chapter open';
                  chapterDiv.dataset.chapterName = chapter.name;
                  chapterDiv.draggable = !isGoalsMode;
 
@@ -5137,7 +5138,7 @@ window.initCourseFlix = async function() {
             const lectureLi = e.target.closest('li');
             const chapterTitle = e.target.closest('.chapter-title');
 
-            if(chapterTitle && !e.target.closest('.chapter-drag-handle') && !e.target.classList.contains('chapter-title-text')) { 
+            if(chapterTitle && !e.target.closest('.chapter-drag-handle') && (isMasterPlaylistMode || !e.target.classList.contains('chapter-title-text'))) { 
                 chapterTitle.parentElement.classList.toggle('open'); 
                 return; 
             }

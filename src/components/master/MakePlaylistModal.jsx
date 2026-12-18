@@ -1,9 +1,12 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { formatDuration } from '../../services/utils.js';
+import { formatDuration, showToast } from '../../services/utils.js';
 import {
     buildMasterPlaylistItems,
+    buildDefaultMasterPlaylistName,
+    createMasterPlaylistEntry,
     loadMasterPlaylist,
+    loadSavedMasterPlaylists,
     saveMasterPlaylist
 } from '../../services/masterSubjectService.js';
 
@@ -11,16 +14,20 @@ export default function MakePlaylistModal({
     isOpen,
     topics = [],
     onStartPlaylist,
+    onViewAllPlaylists,
     onClose
 }) {
     const [orderedTopicIds, setOrderedTopicIds] = useState([]);
     const [includedIds, setIncludedIds] = useState(new Set());
     const [uncompletedOnly, setUncompletedOnly] = useState(true);
     const [maxPerTopic, setMaxPerTopic] = useState('');
+    const [playlistName, setPlaylistName] = useState('');
     const [step, setStep] = useState('configure'); // 'configure' | 'preview'
     const [generatedItems, setGeneratedItems] = useState([]);
+    const [generatedEntry, setGeneratedEntry] = useState(null);
+    const [expandedGroups, setExpandedGroups] = useState(() => new Set());
     const [draggedId, setDraggedId] = useState(null);
-    const [existingSavedCount, setExistingSavedCount] = useState(0);
+    const [savedPlaylistsCount, setSavedPlaylistsCount] = useState(0);
 
     const topicMap = useMemo(() => {
         const m = new Map();
@@ -40,11 +47,13 @@ export default function MakePlaylistModal({
         );
         setUncompletedOnly(hasAnyUncompleted);
         setMaxPerTopic('');
+        setPlaylistName('');
         setStep('configure');
         setGeneratedItems([]);
+        setGeneratedEntry(null);
+        setExpandedGroups(new Set());
 
-        const existing = loadMasterPlaylist();
-        setExistingSavedCount(existing.length);
+        setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
     }, [isOpen, topics]);
 
     const orderedIncludedTopics = useMemo(() => {
@@ -61,6 +70,10 @@ export default function MakePlaylistModal({
             maxPerTopic: !isNaN(cap) && cap > 0 ? cap : null
         });
     }, [orderedIncludedTopics, uncompletedOnly, maxPerTopic]);
+
+    const defaultPlaylistPlaceholder = useMemo(() => {
+        return buildDefaultMasterPlaylistName(livePreviewItems, savedPlaylistsCount);
+    }, [livePreviewItems, savedPlaylistsCount]);
 
     const previewStats = useMemo(() => {
         const items = step === 'preview' ? generatedItems : livePreviewItems;
@@ -121,18 +134,37 @@ export default function MakePlaylistModal({
 
     const handleGeneratePlaylist = () => {
         if (livePreviewItems.length === 0) return;
-        saveMasterPlaylist(livePreviewItems);
-        setGeneratedItems(livePreviewItems);
-        setExistingSavedCount(livePreviewItems.length);
+        const entry = createMasterPlaylistEntry({
+            name: playlistName,
+            items: livePreviewItems
+        });
+        setGeneratedEntry(entry);
+        setGeneratedItems(entry.items);
+        setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
+        // All topics start minimized after playlist creation
+        setExpandedGroups(new Set());
         setStep('preview');
+        showToast(`Playlist "${entry.name}" saved!`);
     };
 
     const handleStartNow = () => {
-        const playlist = step === 'preview' ? generatedItems : livePreviewItems;
-        if (!playlist || playlist.length === 0) return;
-        saveMasterPlaylist(playlist);
+        let itemsToPlay = generatedItems;
+        if (step === 'configure') {
+            if (livePreviewItems.length === 0) return;
+            const entry = createMasterPlaylistEntry({
+                name: playlistName,
+                items: livePreviewItems
+            });
+            setGeneratedEntry(entry);
+            setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
+            itemsToPlay = entry.items;
+        } else {
+            if (!itemsToPlay || itemsToPlay.length === 0) return;
+            saveMasterPlaylist(itemsToPlay);
+        }
+
         if (onStartPlaylist) {
-            onStartPlaylist(playlist);
+            onStartPlaylist(itemsToPlay);
         }
     };
 
@@ -143,21 +175,35 @@ export default function MakePlaylistModal({
         }
     };
 
+    const toggleGroupExpanded = (groupInstanceKey) => {
+        setExpandedGroups(prev => {
+            const next = new Set(prev);
+            if (next.has(groupInstanceKey)) next.delete(groupInstanceKey);
+            else next.add(groupInstanceKey);
+            return next;
+        });
+    };
+
     // Group generated items sequentially for clean preview display
     const groupedPreview = [];
     generatedItems.forEach(item => {
         const lastGroup = groupedPreview[groupedPreview.length - 1];
         if (lastGroup && lastGroup.groupKey === item.groupKey) {
             lastGroup.items.push(item);
+            lastGroup.totalDuration += item.duration || 0;
         } else {
             groupedPreview.push({
+                instanceKey: `${item.groupKey}_${groupedPreview.length}`,
                 groupKey: item.groupKey,
                 title: item.courseTitle,
                 teacherName: item.facultyName,
+                totalDuration: item.duration || 0,
                 items: [item]
             });
         }
     });
+
+    const existingActivePlaylist = loadMasterPlaylist();
 
     return createPortal(
         <div
@@ -177,23 +223,35 @@ export default function MakePlaylistModal({
                             <span className="master-header-icon playlist">
                                 <i className="fas fa-list-ol"></i>
                             </span>
-                            {step === 'configure' ? 'Make a Custom Playlist' : 'Your Custom Playlist'}
+                            {step === 'configure'
+                                ? 'Make a Custom Playlist'
+                                : (generatedEntry?.name || 'Your Custom Playlist')}
                         </h2>
                         <p className="master-selector-subtitle">
                             {step === 'configure'
                                 ? 'Choose topics from your Master Subject and arrange their playback order.'
-                                : 'Videos will play sequentially across subjects and teachers just like Goals.'}
+                                : 'All topics start minimized — click any topic to expand its videos, or start watching.'}
                         </p>
                     </div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
-                        {step === 'configure' && existingSavedCount > 0 && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                        {onViewAllPlaylists && (
                             <button
                                 type="button"
                                 className="master-btn-outline"
-                                onClick={handleResumeSaved}
-                                title="Resume previously generated Master Subject playlist"
+                                onClick={onViewAllPlaylists}
+                                title="View all saved playlists"
                             >
-                                <i className="fas fa-play"></i> Resume Saved ({existingSavedCount})
+                                <i className="fas fa-list-ul"></i> View All Playlists ({savedPlaylistsCount})
+                            </button>
+                        )}
+                        {step === 'configure' && existingActivePlaylist.length > 0 && (
+                            <button
+                                type="button"
+                                className="master-btn-secondary"
+                                onClick={handleResumeSaved}
+                                title="Resume last active Master Subject playlist"
+                            >
+                                <i className="fas fa-play"></i> Resume ({existingActivePlaylist.length})
                             </button>
                         )}
                         <button
@@ -210,6 +268,20 @@ export default function MakePlaylistModal({
 
                 {step === 'configure' ? (
                     <div className="master-playlist-body">
+                        {/* Playlist Name Input */}
+                        <div className="master-playlist-name-bar">
+                            <label htmlFor="master-playlist-name-input">
+                                <i className="fas fa-tag"></i> Playlist Name
+                            </label>
+                            <input
+                                id="master-playlist-name-input"
+                                type="text"
+                                placeholder={defaultPlaylistPlaceholder}
+                                value={playlistName}
+                                onChange={(e) => setPlaylistName(e.target.value)}
+                            />
+                        </div>
+
                         {/* Filter & Allocation Bar */}
                         <div className="master-playlist-controls-bar">
                             <div className="master-segmented-toggle">
@@ -335,32 +407,68 @@ export default function MakePlaylistModal({
                         </div>
                     </div>
                 ) : (
-                    /* Step 2: Generated Playlist Preview */
+                    /* Step 2: Generated Playlist Preview (All topics minimized by default) */
                     <div className="master-playlist-body">
+                        <div className="master-preview-toolbar">
+                            <span className="master-preview-hint">
+                                <i className="fas fa-compress-alt"></i> Topics start minimized. Click any topic below to expand its videos.
+                            </span>
+                            <div style={{ display: 'flex', gap: '8px' }}>
+                                <button
+                                    type="button"
+                                    className="master-text-btn"
+                                    onClick={() => {
+                                        if (expandedGroups.size === groupedPreview.length) {
+                                            setExpandedGroups(new Set());
+                                        } else {
+                                            setExpandedGroups(new Set(groupedPreview.map(g => g.instanceKey)));
+                                        }
+                                    }}
+                                >
+                                    {expandedGroups.size === groupedPreview.length ? 'Minimize All' : 'Expand All'}
+                                </button>
+                            </div>
+                        </div>
+
                         <div className="master-playlist-preview-list">
-                            {groupedPreview.map((group, gIdx) => (
-                                <div key={`${group.groupKey}_${gIdx}`} className="master-preview-group">
-                                    <div className="master-preview-group-header">
-                                        <div>
-                                            <span className="master-order-num">{gIdx + 1}</span>
-                                            <strong>{group.title}</strong>
-                                            <span className="master-preview-teacher"> &bull; {group.teacherName}</span>
-                                        </div>
-                                        <span className="master-count-pill">
-                                            {group.items.length} video{group.items.length === 1 ? '' : 's'}
-                                        </span>
-                                    </div>
-                                    <div className="master-preview-items">
-                                        {group.items.map((item, vIdx) => (
-                                            <div key={`${item.courseId}_${item.lectureId}_${vIdx}`} className="master-preview-video">
-                                                <span className="master-preview-idx">{vIdx + 1}.</span>
-                                                <span className="master-preview-name">{item.title}</span>
-                                                <span className="master-preview-dur">{formatDuration(item.duration || 0)}</span>
+                            {groupedPreview.map((group, gIdx) => {
+                                const isExpanded = expandedGroups.has(group.instanceKey);
+                                return (
+                                    <div key={group.instanceKey} className={`master-preview-group ${isExpanded ? 'expanded' : 'collapsed'}`}>
+                                        <button
+                                            type="button"
+                                            className="master-preview-group-header clickable"
+                                            onClick={() => toggleGroupExpanded(group.instanceKey)}
+                                        >
+                                            <div className="master-preview-group-left">
+                                                <i className={`fas fa-chevron-${isExpanded ? 'down' : 'right'} master-preview-chevron`}></i>
+                                                <span className="master-order-num">{gIdx + 1}</span>
+                                                <strong>{group.title}</strong>
+                                                <span className="master-preview-teacher">&bull; {group.teacherName}</span>
                                             </div>
-                                        ))}
+                                            <div className="master-preview-group-right">
+                                                <span className="master-count-pill">
+                                                    {group.items.length} video{group.items.length === 1 ? '' : 's'}
+                                                </span>
+                                                <span className="master-preview-dur">
+                                                    {formatDuration(group.totalDuration)}
+                                                </span>
+                                            </div>
+                                        </button>
+                                        {isExpanded && (
+                                            <div className="master-preview-items">
+                                                {group.items.map((item, vIdx) => (
+                                                    <div key={`${item.courseId}_${item.lectureId}_${vIdx}`} className="master-preview-video">
+                                                        <span className="master-preview-idx">{vIdx + 1}.</span>
+                                                        <span className="master-preview-name">{item.title}</span>
+                                                        <span className="master-preview-dur">{formatDuration(item.duration || 0)}</span>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
-                                </div>
-                            ))}
+                                );
+                            })}
                         </div>
                     </div>
                 )}
@@ -410,6 +518,15 @@ export default function MakePlaylistModal({
                                 >
                                     <i className="fas fa-arrow-left"></i> Edit Order
                                 </button>
+                                {onViewAllPlaylists && (
+                                    <button
+                                        type="button"
+                                        className="master-btn-outline"
+                                        onClick={onViewAllPlaylists}
+                                    >
+                                        <i className="fas fa-list-ul"></i> View All Playlists
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     className="primary-btn"

@@ -14,7 +14,9 @@ import { pushAppStateKeys } from './tailscaleSyncService.js';
 
 export const MASTER_TOPICS_STORAGE_KEY = 'courseflix_master_subject_topics';
 export const MASTER_PLAYLIST_STORAGE_KEY = 'courseflix_master_playlist';
+export const MASTER_PLAYLISTS_STORAGE_KEY = 'courseflix_master_playlists';
 export const MASTER_UPDATED_EVENT = 'courseflix:master-subject-updated';
+export const MASTER_PLAYLISTS_UPDATED_EVENT = 'courseflix:master-playlists-updated';
 
 const GENERIC_FACULTY_NAMES = new Set([
     '',
@@ -443,4 +445,121 @@ export function saveMasterPlaylist(playlist = []) {
         console.warn('[masterSubjectService] Failed to save master playlist:', e);
     }
     pushAppStateKeys([MASTER_PLAYLIST_STORAGE_KEY]).catch(() => {});
+}
+
+export function loadSavedMasterPlaylists() {
+    try {
+        const raw = localStorage.getItem(MASTER_PLAYLISTS_STORAGE_KEY);
+        if (raw) {
+            const parsed = JSON.parse(raw);
+            if (Array.isArray(parsed)) return parsed;
+        }
+        // Migrate legacy single active playlist if present
+        const legacy = loadMasterPlaylist();
+        if (legacy.length > 0) {
+            const migrated = [{
+                id: `mpl_${Date.now()}`,
+                name: 'Master Playlist 1',
+                createdAt: new Date().toISOString(),
+                items: legacy
+            }];
+            localStorage.setItem(MASTER_PLAYLISTS_STORAGE_KEY, JSON.stringify(migrated));
+            return migrated;
+        }
+        return [];
+    } catch {
+        return [];
+    }
+}
+
+export function saveSavedMasterPlaylists(playlists = []) {
+    const clean = Array.isArray(playlists) ? playlists : [];
+    try {
+        localStorage.setItem(MASTER_PLAYLISTS_STORAGE_KEY, JSON.stringify(clean));
+    } catch (e) {
+        console.warn('[masterSubjectService] Failed to save master playlists:', e);
+    }
+    pushAppStateKeys([MASTER_PLAYLISTS_STORAGE_KEY]).catch(() => {});
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(MASTER_PLAYLISTS_UPDATED_EVENT, { detail: { playlists: clean } }));
+    }
+    return clean;
+}
+
+export function buildDefaultMasterPlaylistName(items = [], existingCount = 0) {
+    const uniqueTopics = [];
+    for (const item of items) {
+        const label = item?.topicName || item?.courseTitle || '';
+        if (label && !uniqueTopics.includes(label)) {
+            uniqueTopics.push(label);
+        }
+        if (uniqueTopics.length >= 2) break;
+    }
+    if (uniqueTopics.length > 0) {
+        const totalUnique = new Set(items.map(i => i?.groupKey || i?.courseTitle).filter(Boolean)).size;
+        const extra = totalUnique > 2 ? ` +${totalUnique - 2} more` : '';
+        return `${uniqueTopics.join(' • ')}${extra}`;
+    }
+    return `Master Playlist #${existingCount + 1}`;
+}
+
+export function createMasterPlaylistEntry({ name, items = [] }) {
+    const existing = loadSavedMasterPlaylists();
+    const resolvedName = (name || '').trim() || buildDefaultMasterPlaylistName(items, existing.length);
+    const entry = {
+        id: `mpl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: resolvedName,
+        createdAt: new Date().toISOString(),
+        items: Array.isArray(items) ? items : []
+    };
+    const next = [entry, ...existing];
+    saveSavedMasterPlaylists(next);
+    saveMasterPlaylist(entry.items);
+    return entry;
+}
+
+export function renameMasterPlaylistEntry(playlistId, newName) {
+    const trimmed = (newName || '').trim();
+    if (!trimmed) return loadSavedMasterPlaylists();
+    const existing = loadSavedMasterPlaylists();
+    const next = existing.map(p => String(p.id) === String(playlistId) ? { ...p, name: trimmed } : p);
+    return saveSavedMasterPlaylists(next);
+}
+
+export function deleteMasterPlaylistEntry(playlistId) {
+    const existing = loadSavedMasterPlaylists();
+    const next = existing.filter(p => String(p.id) !== String(playlistId));
+    return saveSavedMasterPlaylists(next);
+}
+
+export function computePlaylistProgress(items = []) {
+    const totalLectures = Array.isArray(items) ? items.length : 0;
+    let completedLectures = 0;
+    let totalDuration = 0;
+    let completedDuration = 0;
+    const topicKeys = new Set();
+
+    (items || []).forEach(item => {
+        const dur = item.duration || 0;
+        totalDuration += dur;
+        if (item.groupKey || item.courseTitle) {
+            topicKeys.add(item.groupKey || item.courseTitle);
+        }
+        const prog = getLectureProgress(item.courseId, item.lectureId);
+        if (prog && prog.completed) {
+            completedLectures++;
+            completedDuration += dur;
+        }
+    });
+
+    const percentage = totalLectures > 0 ? Math.round((completedLectures / totalLectures) * 100) : 0;
+    return {
+        topicCount: topicKeys.size,
+        totalLectures,
+        completedLectures,
+        totalDuration,
+        completedDuration,
+        remainingDuration: Math.max(0, totalDuration - completedDuration),
+        percentage
+    };
 }

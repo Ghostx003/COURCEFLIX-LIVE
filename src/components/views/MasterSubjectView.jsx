@@ -7,11 +7,14 @@ import {
     loadMasterSubjectTopics,
     saveMasterSubjectTopics,
     resolveMasterSubjectTopics,
-    MASTER_UPDATED_EVENT
+    loadSavedMasterPlaylists,
+    MASTER_UPDATED_EVENT,
+    MASTER_PLAYLISTS_UPDATED_EVENT
 } from '../../services/masterSubjectService.js';
 import MasterTopicCard from '../master/MasterTopicCard.jsx';
 import TopicSelectorModal from '../master/TopicSelectorModal.jsx';
 import MakePlaylistModal from '../master/MakePlaylistModal.jsx';
+import AllPlaylistsModal from '../master/AllPlaylistsModal.jsx';
 
 export default function MasterSubjectView() {
     const { currentView } = useRouter();
@@ -22,6 +25,8 @@ export default function MasterSubjectView() {
     const [subjectFilter, setSubjectFilter] = useState('all');
     const [isSelectorOpen, setIsSelectorOpen] = useState(false);
     const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
+    const [isAllPlaylistsOpen, setIsAllPlaylistsOpen] = useState(false);
+    const [savedPlaylistsCount, setSavedPlaylistsCount] = useState(() => loadSavedMasterPlaylists().length);
     const [progressTick, setProgressTick] = useState(0);
 
     // Refresh stats when courses, progress, or master selections change
@@ -29,16 +34,22 @@ export default function MasterSubjectView() {
         const handleMasterUpdate = () => {
             setSavedTopics(loadMasterSubjectTopics());
         };
+        const handlePlaylistsUpdate = () => {
+            setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
+        };
         const handleProgressOrData = () => {
             setProgressTick(t => t + 1);
         };
         const handleStorage = (e) => {
             if (e.key === 'courseflix_master_subject_topics') {
                 setSavedTopics(loadMasterSubjectTopics());
+            } else if (e.key === 'courseflix_master_playlists') {
+                setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
             }
         };
 
         window.addEventListener(MASTER_UPDATED_EVENT, handleMasterUpdate);
+        window.addEventListener(MASTER_PLAYLISTS_UPDATED_EVENT, handlePlaylistsUpdate);
         window.addEventListener('courseflix:progress-updated', handleProgressOrData);
         window.addEventListener('courseflix:data-updated', handleProgressOrData);
         window.addEventListener('courseflix:courses-loaded', handleProgressOrData);
@@ -46,6 +57,7 @@ export default function MasterSubjectView() {
 
         return () => {
             window.removeEventListener(MASTER_UPDATED_EVENT, handleMasterUpdate);
+            window.removeEventListener(MASTER_PLAYLISTS_UPDATED_EVENT, handlePlaylistsUpdate);
             window.removeEventListener('courseflix:progress-updated', handleProgressOrData);
             window.removeEventListener('courseflix:data-updated', handleProgressOrData);
             window.removeEventListener('courseflix:courses-loaded', handleProgressOrData);
@@ -170,6 +182,7 @@ export default function MasterSubjectView() {
     const handleStartPlaylist = useCallback((playlist) => {
         if (!playlist || playlist.length === 0) return;
         setIsPlaylistModalOpen(false);
+        setIsAllPlaylistsOpen(false);
         const first = playlist[0];
         if (typeof window.renderMasterPlaylistPlayer === 'function') {
             window.renderMasterPlaylistPlayer(first.courseId, first.lectureId);
@@ -241,6 +254,16 @@ export default function MasterSubjectView() {
                         onClick={() => setIsSelectorOpen(true)}
                     >
                         <i className="fas fa-plus-circle"></i> Add Topics
+                    </button>
+
+                    <button
+                        type="button"
+                        id="master-view-playlists-btn"
+                        className="master-btn-secondary"
+                        onClick={() => setIsAllPlaylistsOpen(true)}
+                        title="View, rename, and play all saved playlists"
+                    >
+                        <i className="fas fa-list-ul"></i> View All Playlists{savedPlaylistsCount > 0 ? ` (${savedPlaylistsCount})` : ''}
                     </button>
 
                     <button
@@ -336,7 +359,22 @@ export default function MasterSubjectView() {
                 isOpen={isPlaylistModalOpen}
                 topics={resolvedTopics}
                 onStartPlaylist={handleStartPlaylist}
+                onViewAllPlaylists={() => {
+                    setIsPlaylistModalOpen(false);
+                    setIsAllPlaylistsOpen(true);
+                }}
                 onClose={() => setIsPlaylistModalOpen(false)}
+            />
+
+            {/* View All Playlists Modal */}
+            <AllPlaylistsModal
+                isOpen={isAllPlaylistsOpen}
+                onPlayPlaylist={handleStartPlaylist}
+                onCreateNew={() => {
+                    setIsAllPlaylistsOpen(false);
+                    setIsPlaylistModalOpen(true);
+                }}
+                onClose={() => setIsAllPlaylistsOpen(false)}
             />
         </div>
     );
