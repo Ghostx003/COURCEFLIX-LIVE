@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { formatDuration, showToast } from '../../services/utils.js';
 import {
@@ -7,8 +7,13 @@ import {
     deleteMasterPlaylistEntry,
     saveMasterPlaylist,
     computePlaylistProgress,
+    getMasterPlaylistHash,
+    getMasterPlaylistUrl,
+    sortSavedPlaylists,
+    toggleSubjectFilter,
     MASTER_PLAYLISTS_UPDATED_EVENT
 } from '../../services/masterSubjectService.js';
+import SubjectFilterChips from './SubjectFilterChips.jsx';
 
 function formatCreatedDate(isoStr) {
     if (!isoStr) return 'Unknown date';
@@ -36,7 +41,9 @@ export default function AllPlaylistsModal({
     const [editingId, setEditingId] = useState(null);
     const [nameInput, setNameInput] = useState('');
     const [searchQuery, setSearchQuery] = useState('');
-    const [, setProgressTick] = useState(0);
+    const [selectedSubjects, setSelectedSubjects] = useState([]);
+    const [sortMode, setSortMode] = useState('default');
+    const [progressTick, setProgressTick] = useState(0);
     const editInputRef = useRef(null);
 
     useEffect(() => {
@@ -44,6 +51,8 @@ export default function AllPlaylistsModal({
         setPlaylists(loadSavedMasterPlaylists());
         setEditingId(null);
         setSearchQuery('');
+        setSelectedSubjects([]);
+        setSortMode('default');
     }, [isOpen]);
 
     useEffect(() => {
@@ -67,6 +76,43 @@ export default function AllPlaylistsModal({
             editInputRef.current.select();
         }
     }, [editingId]);
+
+    const playlistsWithStats = useMemo(() => {
+        if (!isOpen) return [];
+        return playlists.map(playlist => ({
+            playlist,
+            stats: computePlaylistProgress(playlist.items)
+        }));
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, playlists, progressTick]);
+
+    const availableSubjects = useMemo(() => {
+        const set = new Set();
+        playlistsWithStats.forEach(({ stats }) => {
+            (stats.subjects || []).forEach(sub => set.add(sub));
+        });
+        return Array.from(set).sort((a, b) => a.localeCompare(b));
+    }, [playlistsWithStats]);
+
+    const activeSelectedSubjects = useMemo(() => {
+        return selectedSubjects.filter(sub => availableSubjects.includes(sub));
+    }, [selectedSubjects, availableSubjects]);
+
+    const visiblePlaylists = useMemo(() => {
+        const q = searchQuery.trim().toLowerCase();
+        const filtered = playlistsWithStats.filter(({ playlist, stats }) => {
+            if (activeSelectedSubjects.length > 0) {
+                const playlistSubjects = stats.subjects || [];
+                const matchesSubject = activeSelectedSubjects.some(sub => playlistSubjects.includes(sub));
+                if (!matchesSubject) return false;
+            }
+            if (q && !(playlist.name || '').toLowerCase().includes(q)) {
+                return false;
+            }
+            return true;
+        });
+        return sortSavedPlaylists(filtered, sortMode);
+    }, [playlistsWithStats, activeSelectedSubjects, searchQuery, sortMode]);
 
     if (!isOpen) return null;
 
@@ -98,14 +144,20 @@ export default function AllPlaylistsModal({
         }
         saveMasterPlaylist(playlist.items);
         if (onPlayPlaylist) {
-            onPlayPlaylist(playlist.items);
+            onPlayPlaylist({ items: playlist.items, playlistId: playlist.id });
         }
     };
 
-    const q = searchQuery.trim().toLowerCase();
-    const visiblePlaylists = q
-        ? playlists.filter(p => (p.name || '').toLowerCase().includes(q))
-        : playlists;
+    const handleCopyUrl = (playlist) => {
+        const url = getMasterPlaylistUrl(playlist.id);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url)
+                .then(() => showToast('Playlist URL copied! You can bookmark it or open it directly.'))
+                .catch(() => showToast(url));
+        } else {
+            showToast(url);
+        }
+    };
 
     return createPortal(
         <div
@@ -156,15 +208,26 @@ export default function AllPlaylistsModal({
                 {/* Body */}
                 <div className="master-playlist-body">
                     {playlists.length > 0 && (
-                        <div className="master-mini-search" style={{ width: '100%' }}>
-                            <i className="fas fa-search"></i>
-                            <input
-                                type="text"
-                                placeholder="Search saved playlists..."
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
+                        <>
+                            <div className="master-mini-search" style={{ width: '100%' }}>
+                                <i className="fas fa-search"></i>
+                                <input
+                                    type="text"
+                                    placeholder="Search saved playlists..."
+                                    value={searchQuery}
+                                    onChange={(e) => setSearchQuery(e.target.value)}
+                                />
+                            </div>
+                            <SubjectFilterChips
+                                subjects={availableSubjects}
+                                selectedSubjects={activeSelectedSubjects}
+                                onToggleSubject={(sub) => setSelectedSubjects(prev => toggleSubjectFilter(prev, sub))}
+                                onClearAll={() => setSelectedSubjects([])}
+                                sortMode={sortMode}
+                                onSortChange={setSortMode}
+                                compact
                             />
-                        </div>
+                        </>
                     )}
 
                     {visiblePlaylists.length === 0 ? (
@@ -174,7 +237,7 @@ export default function AllPlaylistsModal({
                             <p>
                                 {playlists.length === 0
                                     ? 'Create a custom playlist from your Master Subject topics to see it saved here.'
-                                    : 'Try a different search term.'}
+                                    : 'Try adjusting your subject filter or search term.'}
                             </p>
                             {playlists.length === 0 && onCreateNew && (
                                 <button
@@ -189,9 +252,9 @@ export default function AllPlaylistsModal({
                         </div>
                     ) : (
                         <div className="master-saved-playlists-list">
-                            {visiblePlaylists.map((playlist, idx) => {
-                                const stats = computePlaylistProgress(playlist.items);
+                            {visiblePlaylists.map(({ playlist, stats }, idx) => {
                                 const isEditing = editingId === playlist.id;
+                                const playlistHash = getMasterPlaylistHash(playlist.id);
 
                                 return (
                                     <div key={playlist.id} className="master-saved-playlist-row">
@@ -227,6 +290,9 @@ export default function AllPlaylistsModal({
                                             )}
 
                                             <div className="master-saved-playlist-meta">
+                                                {(stats.subjects || []).slice(0, 3).map(sub => (
+                                                    <span key={sub} className="master-subject-chip">{sub}</span>
+                                                ))}
                                                 <span>
                                                     <i className="far fa-calendar-alt"></i> {formatCreatedDate(playlist.createdAt)}
                                                 </span>
@@ -236,16 +302,38 @@ export default function AllPlaylistsModal({
                                                 </span>
                                                 <span>&bull;</span>
                                                 <span>
-                                                    <i className="fas fa-video"></i> {stats.completedLectures}/{stats.totalLectures} videos
+                                                    <i className="fas fa-video"></i> {stats.remainingLectures} left / {stats.totalLectures}
                                                 </span>
                                                 <span>&bull;</span>
-                                                <span>
-                                                    <i className="far fa-clock"></i> {formatDuration(stats.totalDuration)}
+                                                <span title="Remaining duration of uncompleted videos">
+                                                    <i className="far fa-clock"></i> {formatDuration(stats.remainingDuration)} left
                                                 </span>
                                                 <span>&bull;</span>
                                                 <span style={{ color: 'var(--accent-primary)', fontWeight: 700 }}>
                                                     {stats.percentage}%
                                                 </span>
+                                            </div>
+
+                                            <div className="master-playlist-link-row">
+                                                <a
+                                                    href={playlistHash}
+                                                    className="master-playlist-url-link"
+                                                    onClick={(e) => {
+                                                        e.preventDefault();
+                                                        handlePlay(playlist);
+                                                    }}
+                                                    title="Direct bookmarkable URL (click to open or right-click to bookmark)"
+                                                >
+                                                    <i className="fas fa-link"></i> {playlistHash}
+                                                </a>
+                                                <button
+                                                    type="button"
+                                                    className="master-copy-url-btn"
+                                                    onClick={() => handleCopyUrl(playlist)}
+                                                    title="Copy full playlist URL"
+                                                >
+                                                    <i className="fas fa-copy"></i> Copy URL
+                                                </button>
                                             </div>
                                         </div>
 

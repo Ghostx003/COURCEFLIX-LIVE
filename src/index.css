@@ -5965,3 +5965,139 @@ select option, select optgroup {
     border-color: var(--accent-danger);
     color: #ffffff;
 }
+
+/* =========================================================
+   Multi-Subject Filter Chips, Sort Bar & Bookmarkable URLs
+   ========================================================= */
+.master-filter-sort-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    margin: 0 24px 16px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-primary);
+}
+
+.master-filter-sort-bar.compact {
+    margin: 0 0 12px;
+    padding: 8px 12px;
+    border-radius: 12px;
+}
+
+.master-subject-chips-wrap {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    flex: 1;
+    min-width: 220px;
+}
+
+.master-filter-label,
+.master-sort-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-secondary);
+    white-space: nowrap;
+}
+
+.master-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 5px 11px;
+    border-radius: 999px;
+    border: 1px solid var(--border-secondary);
+    background: var(--bg-tertiary);
+    color: var(--text-secondary);
+    font-size: 0.77rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.16s ease;
+    white-space: nowrap;
+}
+
+.master-filter-chip:hover {
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+}
+
+.master-filter-chip.active {
+    background: var(--accent-primary_translucent);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+    font-weight: 700;
+}
+
+.master-filter-active-count {
+    font-size: 0.73rem;
+    font-weight: 700;
+    color: var(--accent-primary);
+    padding: 2px 7px;
+}
+
+.master-sort-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.master-playlist-link-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-top: 6px;
+    flex-wrap: wrap;
+}
+
+.master-playlist-url-link,
+.master-url-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    background: var(--bg-secondary);
+    border: 1px solid var(--border-secondary);
+    color: var(--accent-primary);
+    font-size: 0.74rem;
+    font-weight: 600;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    text-decoration: none;
+    cursor: pointer;
+    transition: all 0.16s ease;
+}
+
+.master-playlist-url-link:hover,
+.master-url-pill:hover {
+    border-color: var(--accent-primary);
+    background: var(--accent-primary_translucent);
+}
+
+.master-copy-url-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 9px;
+    border-radius: 7px;
+    border: 1px solid var(--border-secondary);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.16s ease;
+}
+
+.master-copy-url-btn:hover {
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+}

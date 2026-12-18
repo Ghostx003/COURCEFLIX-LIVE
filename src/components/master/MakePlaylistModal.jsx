@@ -1,14 +1,20 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { formatDuration, showToast } from '../../services/utils.js';
+import { getLectureProgress } from '../../services/progressService.js';
 import {
     buildMasterPlaylistItems,
     buildDefaultMasterPlaylistName,
     createMasterPlaylistEntry,
+    getMasterPlaylistHash,
+    getMasterPlaylistUrl,
     loadMasterPlaylist,
     loadSavedMasterPlaylists,
-    saveMasterPlaylist
+    saveMasterPlaylist,
+    sortMasterTopics,
+    toggleSubjectFilter
 } from '../../services/masterSubjectService.js';
+import SubjectFilterChips from './SubjectFilterChips.jsx';
 
 export default function MakePlaylistModal({
     isOpen,
@@ -28,6 +34,8 @@ export default function MakePlaylistModal({
     const [expandedGroups, setExpandedGroups] = useState(() => new Set());
     const [draggedId, setDraggedId] = useState(null);
     const [savedPlaylistsCount, setSavedPlaylistsCount] = useState(0);
+    const [selectedSubjects, setSelectedSubjects] = useState([]);
+    const [sortMode, setSortMode] = useState('default');
 
     const topicMap = useMemo(() => {
         const m = new Map();
@@ -35,11 +43,21 @@ export default function MakePlaylistModal({
         return m;
     }, [topics]);
 
+    const availableSubjects = useMemo(() => {
+        const set = new Set();
+        (topics || []).forEach(t => {
+            if (t.subjectName) set.add(t.subjectName);
+        });
+        return Array.from(set);
+    }, [topics]);
+
     useEffect(() => {
         if (!isOpen) return;
-        const ids = (topics || []).map(t => t.id);
-        setOrderedTopicIds(ids);
-        setIncludedIds(new Set(ids));
+        const sortedIds = sortMasterTopics(topics || [], 'default').map(t => t.id);
+        setOrderedTopicIds(sortedIds);
+        setIncludedIds(new Set(sortedIds));
+        setSelectedSubjects([]);
+        setSortMode('default');
 
         // Smart default: use Uncompleted Only if any topic has uncompleted videos, otherwise All Videos
         const hasAnyUncompleted = (topics || []).some(
@@ -55,6 +73,20 @@ export default function MakePlaylistModal({
 
         setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
     }, [isOpen, topics]);
+
+    const handleSortModeChange = (nextMode) => {
+        setSortMode(nextMode);
+        const orderedSet = sortMasterTopics(topics || [], nextMode).map(t => t.id);
+        setOrderedTopicIds(orderedSet);
+    };
+
+    const visibleTopicIds = useMemo(() => {
+        if (selectedSubjects.length === 0) return orderedTopicIds;
+        return orderedTopicIds.filter(id => {
+            const t = topicMap.get(id);
+            return t && selectedSubjects.includes(t.subjectName);
+        });
+    }, [orderedTopicIds, selectedSubjects, topicMap]);
 
     const orderedIncludedTopics = useMemo(() => {
         return orderedTopicIds
@@ -77,10 +109,19 @@ export default function MakePlaylistModal({
 
     const previewStats = useMemo(() => {
         const items = step === 'preview' ? generatedItems : livePreviewItems;
-        const totalDuration = items.reduce((sum, item) => sum + (item.duration || 0), 0);
+        let remainingDuration = 0;
+        let remainingCount = 0;
+        items.forEach(item => {
+            const prog = getLectureProgress(item.courseId, item.lectureId);
+            if (!prog || !prog.completed) {
+                remainingCount++;
+                remainingDuration += item.duration || 0;
+            }
+        });
         return {
             count: items.length,
-            totalDuration
+            remainingCount,
+            remainingDuration
         };
     }, [step, generatedItems, livePreviewItems]);
 
@@ -149,6 +190,7 @@ export default function MakePlaylistModal({
 
     const handleStartNow = () => {
         let itemsToPlay = generatedItems;
+        let activePlaylistId = generatedEntry?.id || null;
         if (step === 'configure') {
             if (livePreviewItems.length === 0) return;
             const entry = createMasterPlaylistEntry({
@@ -158,20 +200,33 @@ export default function MakePlaylistModal({
             setGeneratedEntry(entry);
             setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
             itemsToPlay = entry.items;
+            activePlaylistId = entry.id;
         } else {
             if (!itemsToPlay || itemsToPlay.length === 0) return;
             saveMasterPlaylist(itemsToPlay);
         }
 
         if (onStartPlaylist) {
-            onStartPlaylist(itemsToPlay);
+            onStartPlaylist({ items: itemsToPlay, playlistId: activePlaylistId });
         }
     };
 
     const handleResumeSaved = () => {
         const existing = loadMasterPlaylist();
         if (existing.length > 0 && onStartPlaylist) {
-            onStartPlaylist(existing);
+            onStartPlaylist({ items: existing, playlistId: null });
+        }
+    };
+
+    const copyGeneratedPlaylistUrl = () => {
+        if (!generatedEntry?.id) return;
+        const url = getMasterPlaylistUrl(generatedEntry.id);
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(url)
+                .then(() => showToast('Playlist URL copied! You can bookmark it directly.'))
+                .catch(() => showToast(url));
+        } else {
+            showToast(url);
         }
     };
 
@@ -184,21 +239,26 @@ export default function MakePlaylistModal({
         });
     };
 
-    // Group generated items sequentially for clean preview display
+    // Group generated items sequentially for clean preview display (summing ONLY uncompleted videos left)
     const groupedPreview = [];
     generatedItems.forEach(item => {
+        const prog = getLectureProgress(item.courseId, item.lectureId);
+        const isDone = !!(prog && prog.completed);
+        const itemRemainingDur = isDone ? 0 : (item.duration || 0);
         const lastGroup = groupedPreview[groupedPreview.length - 1];
         if (lastGroup && lastGroup.groupKey === item.groupKey) {
-            lastGroup.items.push(item);
-            lastGroup.totalDuration += item.duration || 0;
+            lastGroup.items.push({ ...item, isDone });
+            lastGroup.remainingDuration += itemRemainingDur;
+            if (!isDone) lastGroup.remainingCount += 1;
         } else {
             groupedPreview.push({
                 instanceKey: `${item.groupKey}_${groupedPreview.length}`,
                 groupKey: item.groupKey,
                 title: item.courseTitle,
                 teacherName: item.facultyName,
-                totalDuration: item.duration || 0,
-                items: [item]
+                remainingDuration: itemRemainingDur,
+                remainingCount: isDone ? 0 : 1,
+                items: [{ ...item, isDone }]
             });
         }
     });
@@ -318,17 +378,34 @@ export default function MakePlaylistModal({
                                     type="button"
                                     className="master-text-btn"
                                     onClick={() => {
-                                        if (includedIds.size === orderedTopicIds.length) {
-                                            setIncludedIds(new Set());
-                                        } else {
-                                            setIncludedIds(new Set(orderedTopicIds));
-                                        }
+                                        const allVisibleSelected = visibleTopicIds.length > 0 && visibleTopicIds.every(id => includedIds.has(id));
+                                        setIncludedIds(prev => {
+                                            const next = new Set(prev);
+                                            if (allVisibleSelected) {
+                                                visibleTopicIds.forEach(id => next.delete(id));
+                                            } else {
+                                                visibleTopicIds.forEach(id => next.add(id));
+                                            }
+                                            return next;
+                                        });
                                     }}
                                 >
-                                    {includedIds.size === orderedTopicIds.length ? 'Deselect All' : 'Select All'}
+                                    {visibleTopicIds.length > 0 && visibleTopicIds.every(id => includedIds.has(id)) ? 'Deselect All' : 'Select All'}
                                 </button>
                             </div>
                         </div>
+
+                        {topics.length > 0 && (
+                            <SubjectFilterChips
+                                subjects={availableSubjects}
+                                selectedSubjects={selectedSubjects}
+                                onToggleSubject={(sub) => setSelectedSubjects(prev => toggleSubjectFilter(prev, sub))}
+                                onClearAll={() => setSelectedSubjects([])}
+                                sortMode={sortMode}
+                                onSortChange={handleSortModeChange}
+                                compact
+                            />
+                        )}
 
                         {/* Draggable & Orderable Topic List */}
                         <div className="master-playlist-topic-list">
@@ -338,14 +415,22 @@ export default function MakePlaylistModal({
                                     <h3>No Topics in Master Subject</h3>
                                     <p>Add topics to your Master Subject first to build a playlist.</p>
                                 </div>
+                            ) : visibleTopicIds.length === 0 ? (
+                                <div className="master-empty-panel compact">
+                                    <i className="fas fa-filter"></i>
+                                    <h3>No Topics Match Selected Subjects</h3>
+                                    <p>Select different subjects or click &ldquo;All&rdquo; to show all topics.</p>
+                                </div>
                             ) : (
-                                orderedTopicIds.map((id, idx) => {
+                                visibleTopicIds.map((id) => {
+                                    const idx = orderedTopicIds.indexOf(id);
                                     const topic = topicMap.get(id);
                                     if (!topic) return null;
                                     const isChecked = includedIds.has(id);
                                     const totalVids = topic.stats?.total || 0;
                                     const uncompletedVids = Math.max(0, totalVids - (topic.stats?.completed || 0));
                                     const matchingVids = uncompletedOnly ? uncompletedVids : totalVids;
+                                    const remainingDur = topic.stats?.remainingDuration || 0;
 
                                     return (
                                         <div
@@ -380,6 +465,8 @@ export default function MakePlaylistModal({
                                                     <span><i className="fas fa-chalkboard-teacher"></i> {topic.teacherName}</span>
                                                     <span>&bull;</span>
                                                     <span>{matchingVids} video{matchingVids === 1 ? '' : 's'}</span>
+                                                    <span>&bull;</span>
+                                                    <span><i className="far fa-clock"></i> {formatDuration(remainingDur)} left</span>
                                                 </div>
                                             </div>
                                             <div className="master-reorder-btns">
@@ -413,7 +500,19 @@ export default function MakePlaylistModal({
                             <span className="master-preview-hint">
                                 <i className="fas fa-compress-alt"></i> Topics start minimized. Click any topic below to expand its videos.
                             </span>
-                            <div style={{ display: 'flex', gap: '8px' }}>
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                                {generatedEntry?.id && (
+                                    <button
+                                        type="button"
+                                        className="master-url-pill"
+                                        onClick={copyGeneratedPlaylistUrl}
+                                        title={`Click to copy bookmarkable URL: ${getMasterPlaylistUrl(generatedEntry.id)}`}
+                                    >
+                                        <i className="fas fa-link"></i>
+                                        <span>{getMasterPlaylistHash(generatedEntry.id)}</span>
+                                        <i className="fas fa-copy"></i>
+                                    </button>
+                                )}
                                 <button
                                     type="button"
                                     className="master-text-btn"
@@ -448,10 +547,10 @@ export default function MakePlaylistModal({
                                             </div>
                                             <div className="master-preview-group-right">
                                                 <span className="master-count-pill">
-                                                    {group.items.length} video{group.items.length === 1 ? '' : 's'}
+                                                    {group.remainingCount}/{group.items.length} left
                                                 </span>
                                                 <span className="master-preview-dur">
-                                                    {formatDuration(group.totalDuration)}
+                                                    {formatDuration(group.remainingDuration)} left
                                                 </span>
                                             </div>
                                         </button>
@@ -478,7 +577,7 @@ export default function MakePlaylistModal({
                     <div className="master-selection-summary">
                         <span className="master-summary-pill">
                             <i className="fas fa-play-circle"></i>
-                            <strong>{previewStats.count}</strong> lecture{previewStats.count === 1 ? '' : 's'} &bull; {formatDuration(previewStats.totalDuration)} total
+                            <strong>{previewStats.remainingCount}</strong>/{previewStats.count} video{previewStats.count === 1 ? '' : 's'} left &bull; {formatDuration(previewStats.remainingDuration)} left
                         </span>
                         {step === 'configure' && includedIds.size > 0 && previewStats.count === 0 && uncompletedOnly && (
                             <span className="master-warn-hint">

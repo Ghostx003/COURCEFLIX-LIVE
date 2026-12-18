@@ -43,6 +43,23 @@ export function parseLocation(hashString = '') {
         };
     }
 
+    // Saved Master Playlist direct URL: #master-playlist/<playlistId>
+    if (cleanHash.startsWith('master-playlist/')) {
+        const masterPlaylistId = cleanHash.substring('master-playlist/'.length).trim();
+        return {
+            view: 'player-view',
+            params: { isMasterPlaylist: true, masterPlaylistId }
+        };
+    }
+
+    // Master Playlists list URL: #master-playlists
+    if (cleanHash === 'master-playlists') {
+        return {
+            view: 'master-subject-view',
+            params: { openPlaylists: true }
+        };
+    }
+
     // Standard view: e.g. #dashboard-view, #goals-view, #notes-view
     if (cleanHash.endsWith('-view')) {
         return { view: cleanHash, params: {} };
@@ -70,6 +87,9 @@ export function serializeLocation(view, params = {}) {
     }
 
     if (view === 'player-view') {
+        if (params.masterPlaylistId) {
+            return `#master-playlist/${encodeURIComponent(String(params.masterPlaylistId))}`;
+        }
         return ''; // Player view avoids setting a hash; state is persisted in sessionStorage
     }
 
@@ -119,7 +139,8 @@ function resolveInitialRoute() {
                         isGoalsPlaylist: saved.isGoalsPlaylist,
                         isMasterTopic: saved.isMasterTopic,
                         masterTopicPath: saved.masterTopicPath,
-                        isMasterPlaylist: saved.isMasterPlaylist
+                        isMasterPlaylist: saved.isMasterPlaylist,
+                        masterPlaylistId: saved.masterPlaylistId
                     }
                 };
             }

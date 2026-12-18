@@ -532,18 +532,53 @@ export function deleteMasterPlaylistEntry(playlistId) {
     return saveSavedMasterPlaylists(next);
 }
 
+export function getSavedMasterPlaylistById(playlistId) {
+    if (!playlistId) return null;
+    const existing = loadSavedMasterPlaylists();
+    return existing.find(p => String(p.id) === String(playlistId)) || null;
+}
+
+export function getMasterPlaylistHash(playlistId) {
+    if (!playlistId) return '#master-playlists';
+    return `#master-playlist/${encodeURIComponent(String(playlistId))}`;
+}
+
+export function getMasterPlaylistUrl(playlistId) {
+    const hash = getMasterPlaylistHash(playlistId);
+    if (typeof window === 'undefined') return hash;
+    return `${window.location.origin}${window.location.pathname}${hash}`;
+}
+
+export const MASTER_SORT_OPTIONS = [
+    { value: 'default', label: 'Default (Subject-wise)' },
+    { value: 'length_desc', label: 'Remaining Length: High to Low' },
+    { value: 'length_asc', label: 'Remaining Length: Low to High' },
+    { value: 'completed_desc', label: 'Most Completed First' },
+    { value: 'completed_asc', label: 'Least Completed First' }
+];
+
 export function computePlaylistProgress(items = []) {
     const totalLectures = Array.isArray(items) ? items.length : 0;
     let completedLectures = 0;
     let totalDuration = 0;
     let completedDuration = 0;
     const topicKeys = new Set();
+    const subjectSet = new Set();
 
     (items || []).forEach(item => {
         const dur = item.duration || 0;
         totalDuration += dur;
         if (item.groupKey || item.courseTitle) {
             topicKeys.add(item.groupKey || item.courseTitle);
+        }
+        const subjectLabel = (
+            item.subjectName
+            || (typeof item.courseTitle === 'string' && item.courseTitle.includes(' — ')
+                ? item.courseTitle.split(' — ')[0]
+                : '')
+        ).trim();
+        if (subjectLabel) {
+            subjectSet.add(subjectLabel);
         }
         const prog = getLectureProgress(item.courseId, item.lectureId);
         if (prog && prog.completed) {
@@ -553,13 +588,129 @@ export function computePlaylistProgress(items = []) {
     });
 
     const percentage = totalLectures > 0 ? Math.round((completedLectures / totalLectures) * 100) : 0;
+    const subjects = Array.from(subjectSet);
+    const remainingDuration = Math.max(0, totalDuration - completedDuration);
+
     return {
         topicCount: topicKeys.size,
         totalLectures,
         completedLectures,
+        remainingLectures: Math.max(0, totalLectures - completedLectures),
         totalDuration,
         completedDuration,
-        remainingDuration: Math.max(0, totalDuration - completedDuration),
-        percentage
+        remainingDuration,
+        percentage,
+        subjects,
+        primarySubject: subjects[0] || ''
     };
+}
+
+function getTopicRemainingDuration(topic) {
+    const s = topic?.stats || topic;
+    if (typeof s?.remainingDuration === 'number') {
+        return Math.max(0, s.remainingDuration);
+    }
+    return Math.max(0, (s?.totalDuration || 0) - (s?.completedDuration || 0));
+}
+
+function getTopicPercentage(topic) {
+    const s = topic?.stats || topic;
+    return s?.percentage || 0;
+}
+
+function getTopicCompletedCount(topic) {
+    const s = topic?.stats || topic;
+    return s?.completed ?? s?.completedVideos ?? 0;
+}
+
+export function sortMasterTopics(topics = [], sortMode = 'default') {
+    const list = Array.isArray(topics) ? [...topics] : [];
+    const bySubject = (a, b) => {
+        const subCmp = (a.subjectName || '').localeCompare(b.subjectName || '');
+        if (subCmp !== 0) return subCmp;
+        const teacherCmp = (a.teacherName || '').localeCompare(b.teacherName || '');
+        if (teacherCmp !== 0) return teacherCmp;
+        return (a.topicName || '').localeCompare(b.topicName || '');
+    };
+
+    switch (sortMode) {
+        case 'length_desc':
+            return list.sort((a, b) => {
+                const diff = getTopicRemainingDuration(b) - getTopicRemainingDuration(a);
+                return diff !== 0 ? diff : bySubject(a, b);
+            });
+        case 'length_asc':
+            return list.sort((a, b) => {
+                const diff = getTopicRemainingDuration(a) - getTopicRemainingDuration(b);
+                return diff !== 0 ? diff : bySubject(a, b);
+            });
+        case 'completed_desc':
+            return list.sort((a, b) => {
+                const pctDiff = getTopicPercentage(b) - getTopicPercentage(a);
+                if (pctDiff !== 0) return pctDiff;
+                const countDiff = getTopicCompletedCount(b) - getTopicCompletedCount(a);
+                return countDiff !== 0 ? countDiff : bySubject(a, b);
+            });
+        case 'completed_asc':
+            return list.sort((a, b) => {
+                const pctDiff = getTopicPercentage(a) - getTopicPercentage(b);
+                if (pctDiff !== 0) return pctDiff;
+                const remDiff = getTopicRemainingDuration(b) - getTopicRemainingDuration(a);
+                return remDiff !== 0 ? remDiff : bySubject(a, b);
+            });
+        case 'default':
+        default:
+            return list.sort(bySubject);
+    }
+}
+
+export function sortSavedPlaylists(playlistsWithStats = [], sortMode = 'default') {
+    const list = Array.isArray(playlistsWithStats) ? [...playlistsWithStats] : [];
+    const bySubjectAndDate = (a, b) => {
+        const subA = a.stats?.primarySubject || '';
+        const subB = b.stats?.primarySubject || '';
+        const subCmp = subA.localeCompare(subB);
+        if (subCmp !== 0) return subCmp;
+        const dateCmp = String(b.playlist?.createdAt || '').localeCompare(String(a.playlist?.createdAt || ''));
+        if (dateCmp !== 0) return dateCmp;
+        return String(a.playlist?.name || '').localeCompare(String(b.playlist?.name || ''));
+    };
+
+    switch (sortMode) {
+        case 'length_desc':
+            return list.sort((a, b) => {
+                const diff = (b.stats?.remainingDuration || 0) - (a.stats?.remainingDuration || 0);
+                return diff !== 0 ? diff : bySubjectAndDate(a, b);
+            });
+        case 'length_asc':
+            return list.sort((a, b) => {
+                const diff = (a.stats?.remainingDuration || 0) - (b.stats?.remainingDuration || 0);
+                return diff !== 0 ? diff : bySubjectAndDate(a, b);
+            });
+        case 'completed_desc':
+            return list.sort((a, b) => {
+                const pctDiff = (b.stats?.percentage || 0) - (a.stats?.percentage || 0);
+                if (pctDiff !== 0) return pctDiff;
+                const countDiff = (b.stats?.completedLectures || 0) - (a.stats?.completedLectures || 0);
+                return countDiff !== 0 ? countDiff : bySubjectAndDate(a, b);
+            });
+        case 'completed_asc':
+            return list.sort((a, b) => {
+                const pctDiff = (a.stats?.percentage || 0) - (b.stats?.percentage || 0);
+                if (pctDiff !== 0) return pctDiff;
+                const remDiff = (b.stats?.remainingDuration || 0) - (a.stats?.remainingDuration || 0);
+                return remDiff !== 0 ? remDiff : bySubjectAndDate(a, b);
+            });
+        case 'default':
+        default:
+            return list.sort(bySubjectAndDate);
+    }
+}
+
+export function toggleSubjectFilter(prevList = [], subject) {
+    if (!subject) return [];
+    const current = Array.isArray(prevList) ? prevList : [];
+    return current.includes(subject)
+        ? current.filter(item => item !== subject)
+        : [...current, subject];
 }

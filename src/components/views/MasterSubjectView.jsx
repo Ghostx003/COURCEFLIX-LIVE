@@ -8,6 +8,8 @@ import {
     saveMasterSubjectTopics,
     resolveMasterSubjectTopics,
     loadSavedMasterPlaylists,
+    sortMasterTopics,
+    toggleSubjectFilter,
     MASTER_UPDATED_EVENT,
     MASTER_PLAYLISTS_UPDATED_EVENT
 } from '../../services/masterSubjectService.js';
@@ -15,14 +17,16 @@ import MasterTopicCard from '../master/MasterTopicCard.jsx';
 import TopicSelectorModal from '../master/TopicSelectorModal.jsx';
 import MakePlaylistModal from '../master/MakePlaylistModal.jsx';
 import AllPlaylistsModal from '../master/AllPlaylistsModal.jsx';
+import SubjectFilterChips from '../master/SubjectFilterChips.jsx';
 
 export default function MasterSubjectView() {
-    const { currentView } = useRouter();
+    const { currentView, params } = useRouter();
     const { courses } = useCourses();
 
     const [savedTopics, setSavedTopics] = useState(() => loadMasterSubjectTopics());
     const [searchQuery, setSearchQuery] = useState('');
-    const [subjectFilter, setSubjectFilter] = useState('all');
+    const [selectedSubjects, setSelectedSubjects] = useState([]);
+    const [sortMode, setSortMode] = useState('default');
     const [isSelectorOpen, setIsSelectorOpen] = useState(false);
     const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
     const [isAllPlaylistsOpen, setIsAllPlaylistsOpen] = useState(false);
@@ -40,6 +44,10 @@ export default function MasterSubjectView() {
         const handleProgressOrData = () => {
             setProgressTick(t => t + 1);
         };
+        const handleOpenPlaylists = () => {
+            setIsPlaylistModalOpen(false);
+            setIsAllPlaylistsOpen(true);
+        };
         const handleStorage = (e) => {
             if (e.key === 'courseflix_master_subject_topics') {
                 setSavedTopics(loadMasterSubjectTopics());
@@ -53,6 +61,7 @@ export default function MasterSubjectView() {
         window.addEventListener('courseflix:progress-updated', handleProgressOrData);
         window.addEventListener('courseflix:data-updated', handleProgressOrData);
         window.addEventListener('courseflix:courses-loaded', handleProgressOrData);
+        window.addEventListener('master-subject:open-playlists', handleOpenPlaylists);
         window.addEventListener('storage', handleStorage);
 
         return () => {
@@ -61,9 +70,17 @@ export default function MasterSubjectView() {
             window.removeEventListener('courseflix:progress-updated', handleProgressOrData);
             window.removeEventListener('courseflix:data-updated', handleProgressOrData);
             window.removeEventListener('courseflix:courses-loaded', handleProgressOrData);
+            window.removeEventListener('master-subject:open-playlists', handleOpenPlaylists);
             window.removeEventListener('storage', handleStorage);
         };
     }, []);
+
+    useEffect(() => {
+        if (currentView === 'master-subject-view' && params?.openPlaylists) {
+            setIsPlaylistModalOpen(false);
+            setIsAllPlaylistsOpen(true);
+        }
+    }, [currentView, params]);
 
     const isViewActive = currentView === 'master-subject-view';
 
@@ -95,10 +112,14 @@ export default function MasterSubjectView() {
         return Array.from(set);
     }, [resolvedTopics]);
 
+    const activeSelectedSubjects = useMemo(() => {
+        return selectedSubjects.filter(sub => availableSubjectsInMaster.includes(sub));
+    }, [selectedSubjects, availableSubjectsInMaster]);
+
     const filteredTopics = useMemo(() => {
         let list = resolvedTopics;
-        if (subjectFilter !== 'all') {
-            list = list.filter(t => t.subjectName === subjectFilter);
+        if (activeSelectedSubjects.length > 0) {
+            list = list.filter(t => activeSelectedSubjects.includes(t.subjectName));
         }
         const q = searchQuery.trim().toLowerCase();
         if (q) {
@@ -108,8 +129,8 @@ export default function MasterSubjectView() {
                 (t.teacherName || '').toLowerCase().includes(q)
             );
         }
-        return list;
-    }, [resolvedTopics, subjectFilter, searchQuery]);
+        return sortMasterTopics(list, sortMode);
+    }, [resolvedTopics, activeSelectedSubjects, searchQuery, sortMode]);
 
     const aggregateStats = useMemo(() => {
         let totalVideos = 0;
@@ -184,18 +205,21 @@ export default function MasterSubjectView() {
         }
     }, []);
 
-    const handleStartPlaylist = useCallback((playlist) => {
-        if (!playlist || playlist.length === 0) return;
+    const handleStartPlaylist = useCallback((payload) => {
+        const items = Array.isArray(payload) ? payload : payload?.items;
+        const playlistId = Array.isArray(payload) ? null : (payload?.playlistId || null);
+        if (!items || items.length === 0) return;
         setIsPlaylistModalOpen(false);
         setIsAllPlaylistsOpen(false);
-        const first = playlist[0];
+        const first = items[0];
         if (typeof window.renderMasterPlaylistPlayer === 'function') {
-            window.renderMasterPlaylistPlayer(first.courseId, first.lectureId);
+            window.renderMasterPlaylistPlayer(first.courseId, first.lectureId, playlistId);
         } else {
             window.postMessage({
                 action: 'playMasterPlaylist',
                 courseId: first.courseId,
-                lectureId: first.lectureId
+                lectureId: first.lectureId,
+                playlistId
             }, '*');
         }
     }, []);
@@ -238,20 +262,6 @@ export default function MasterSubjectView() {
                 </div>
 
                 <div className="master-toolbar-actions">
-                    {availableSubjectsInMaster.length > 1 && (
-                        <select
-                            className="master-subject-filter"
-                            value={subjectFilter}
-                            onChange={(e) => setSubjectFilter(e.target.value)}
-                            title="Filter by Subject"
-                        >
-                            <option value="all">All Subjects ({resolvedTopics.length})</option>
-                            {availableSubjectsInMaster.map(sub => (
-                                <option key={sub} value={sub}>{sub}</option>
-                            ))}
-                        </select>
-                    )}
-
                     <button
                         type="button"
                         id="master-add-topics-btn"
@@ -306,6 +316,18 @@ export default function MasterSubjectView() {
                         <strong>{aggregateStats.percentage}%</strong>
                     </div>
                 </div>
+            )}
+
+            {/* Multi-Subject Filter & Sort Bar */}
+            {resolvedTopics.length > 0 && (
+                <SubjectFilterChips
+                    subjects={availableSubjectsInMaster}
+                    selectedSubjects={activeSelectedSubjects}
+                    onToggleSubject={(sub) => setSelectedSubjects(prev => toggleSubjectFilter(prev, sub))}
+                    onClearAll={() => setSelectedSubjects([])}
+                    sortMode={sortMode}
+                    onSortChange={setSortMode}
+                />
             )}
 
             {/* Main Grid or Empty State */}
