@@ -5577,35 +5577,75 @@ select option, select optgroup {
 .master-player-topics-panel {
     display: flex;
     flex-direction: column;
-    border-bottom: 1px solid var(--border-primary);
-    background: rgba(15, 23, 42, 0.38);
+    border-top: 2px solid var(--accent-primary);
+    background: linear-gradient(180deg, rgba(16, 185, 129, 0.08) 0%, rgba(10, 15, 28, 0.92) 100%);
+    box-shadow: 0 -6px 18px rgba(0, 0, 0, 0.35);
     flex-shrink: 0;
-    max-height: 44%;
+    margin-top: auto;
+    max-height: 48%;
+}
+
+.master-player-topics-panel.collapsed {
+    max-height: none;
 }
 
 .master-player-topics-header {
+    width: 100%;
+    border: none;
+    background: transparent;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 10px 14px;
+    padding: 11px 14px;
     cursor: pointer;
     user-select: none;
+    transition: background 0.16s ease;
+}
+
+.master-player-topics-panel.expanded .master-player-topics-header {
     border-bottom: 1px solid var(--border-primary);
 }
 
 .master-player-topics-header:hover {
-    background: var(--bg-tertiary);
+    background: rgba(255, 255, 255, 0.05);
 }
 
 .master-player-topics-title {
     display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 800;
     color: var(--text-primary);
+    letter-spacing: 0.4px;
+}
+
+.master-player-master-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    background: var(--accent-primary);
+    color: #ffffff;
+    font-size: 0.68rem;
+    font-weight: 800;
+    letter-spacing: 0.6px;
+}
+
+.master-player-topics-label {
     text-transform: uppercase;
-    letter-spacing: 0.5px;
+    font-size: 0.76rem;
+    color: var(--text-primary);
+}
+
+.master-player-toggle-hint {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--accent-primary);
 }
 
 .master-player-topics-list {

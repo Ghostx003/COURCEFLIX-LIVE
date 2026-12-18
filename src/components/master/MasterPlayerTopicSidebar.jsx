@@ -16,7 +16,14 @@ export default function MasterPlayerTopicSidebar() {
     });
     const [savedTopics, setSavedTopics] = useState(() => loadMasterSubjectTopics());
     const [progressTick, setProgressTick] = useState(0);
-    const [isCollapsed, setIsCollapsed] = useState(false);
+    const [isCollapsed, setIsCollapsed] = useState(true);
+
+    // Start minimized whenever entering or switching topics so the topic video playlist stays expanded & prominent
+    useEffect(() => {
+        if (playerState?.mode === 'topic') {
+            setIsCollapsed(true);
+        }
+    }, [playerState?.mode, playerState?.courseId, playerState?.topicPath]);
 
     useEffect(() => {
         const handlePlayerState = (e) => {
@@ -80,19 +87,25 @@ export default function MasterPlayerTopicSidebar() {
     };
 
     return (
-        <div className="master-player-topics-panel">
-            <div
+        <div className={`master-player-topics-panel ${isCollapsed ? 'collapsed' : 'expanded'}`}>
+            <button
+                type="button"
                 className="master-player-topics-header"
                 onClick={() => setIsCollapsed(prev => !prev)}
-                title={isCollapsed ? 'Expand Master Subject Topics' : 'Collapse Master Subject Topics'}
+                title={isCollapsed ? 'Expand Master Subject Topics' : 'Minimize Master Subject Topics'}
             >
                 <div className="master-player-topics-title">
-                    <i className="fas fa-layer-group" style={{ color: 'var(--accent-primary)' }}></i>
-                    <span>Master Subject Topics</span>
+                    <span className="master-player-master-badge">
+                        <i className="fas fa-layer-group"></i> MASTER
+                    </span>
+                    <span className="master-player-topics-label">All Topics</span>
                     <span className="master-count-pill">{resolvedTopics.length}</span>
                 </div>
-                <i className={`fas fa-chevron-${isCollapsed ? 'down' : 'up'}`} style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}></i>
-            </div>
+                <span className="master-player-toggle-hint">
+                    <span>{isCollapsed ? 'Switch Topic' : 'Hide'}</span>
+                    <i className={`fas fa-chevron-${isCollapsed ? 'up' : 'down'}`}></i>
+                </span>
+            </button>
 
             {!isCollapsed && (
                 <div className="master-player-topics-list">
@@ -134,9 +147,6 @@ export default function MasterPlayerTopicSidebar() {
                     ))}
                 </div>
             )}
-            <div className="master-player-videos-divider">
-                <span><i className="fas fa-play-circle"></i> Current Topic Videos</span>
-            </div>
         </div>
     );
 }

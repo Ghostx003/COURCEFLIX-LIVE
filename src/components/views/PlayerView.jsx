@@ -177,9 +177,9 @@ const PlayerView = memo(function PlayerView() {
                     <div className="menu-progress-text"></div>
                 </div>
             </div>
-            <MasterPlayerTopicSidebar />
             <MasterPlayerPlaylistControls />
             <div id="chapter-list"></div>
+            <MasterPlayerTopicSidebar />
         </div>
         <div className="player-content-wrapper">
             <div id="video-wrapper-container">
