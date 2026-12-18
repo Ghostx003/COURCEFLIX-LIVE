@@ -7,6 +7,8 @@
 const SHARED_KEYS = [
     'courseflix_goals_playlist',
     'courseflix_goals_playback_speed',
+    'courseflix_master_subject_topics',
+    'courseflix_master_playlist',
     'courseflix_completion_groups',
     'dDayDate',
     'courseflix_hide_ignored',

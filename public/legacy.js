@@ -273,6 +273,14 @@ window.initCourseFlix = async function() {
         let currentCalendarLectures = [];
         let isStudyTogetherMode = false;
         let currentStudyTogetherStatus = null;
+        let isMasterTopicMode = false;
+        let isMasterPlaylistMode = false;
+
+        function setMasterPlayerState(mode, courseId = null, topicPath = '') {
+            const state = { mode, courseId, topicPath: topicPath || '' };
+            window.__masterSubjectPlayerState = state;
+            window.dispatchEvent(new CustomEvent('master-subject:player-state', { detail: state }));
+        }
         let currentCalendarDate = null; // YYYY-MM-DD of the calendar view
         let courseProgress = {};
         let cachedHistory = null;
@@ -3029,6 +3037,9 @@ window.initCourseFlix = async function() {
             currentCalendarLectures = [];
             isStudyTogetherMode = false;
             currentStudyTogetherStatus = null;
+            isMasterTopicMode = false;
+            isMasterPlaylistMode = false;
+            setMasterPlayerState(null);
 
             currentCourse = courses.find(c => String(c.id) === String(courseId));
             currentSubfolder = subfolder;
@@ -3154,6 +3165,9 @@ window.initCourseFlix = async function() {
             if (liToPlay) await playVideo(liToPlay, resumeTime);
         }
         async function renderGoalsPlayer(courseId, lectureIdToPlay) {
+            isMasterTopicMode = false;
+            isMasterPlaylistMode = false;
+            setMasterPlayerState(null);
             currentCourse = courses.find(c => c.id === parseInt(courseId));
             if (!currentCourse) return;
             switchView('player-view');
@@ -3293,6 +3307,9 @@ window.initCourseFlix = async function() {
             renderChapterList(chaptersToDisplay, lectureIdToPlay?.toString());
             isCalendarMode = true;
             isGoalsMode = false;
+            isMasterTopicMode = false;
+            isMasterPlaylistMode = false;
+            setMasterPlayerState(null);
             currentCalendarLectures = chaptersToDisplay.flatMap(ch => ch.lectures);
             updateMenuProgress();
 
@@ -3308,6 +3325,9 @@ window.initCourseFlix = async function() {
             isGoalsMode = true; // Use Goals mode playback logic
             isCalendarMode = false;
             isStudyTogetherMode = true;
+            isMasterTopicMode = false;
+            isMasterPlaylistMode = false;
+            setMasterPlayerState(null);
             currentStudyTogetherStatus = status;
 
             switchView('player-view');
@@ -3356,6 +3376,198 @@ window.initCourseFlix = async function() {
             let liToPlay = chapterListDiv.querySelector('li');
             if (liToPlay) await playVideo(liToPlay, null);
         }
+
+        async function renderMasterTopicPlayer(courseId, topicPath = '', lectureIdToPlay = null, startTime = null) {
+            lastView = 'master-subject-view';
+            isGoalsMode = false;
+            currentGoalsLectures = [];
+            isCalendarMode = false;
+            currentCalendarLectures = [];
+            isStudyTogetherMode = false;
+            currentStudyTogetherStatus = null;
+            isMasterTopicMode = true;
+            isMasterPlaylistMode = false;
+
+            const normalizedTopicPath = topicPath || '';
+            currentCourse = courses.find(c => String(c.id) === String(courseId));
+            if (!currentCourse) {
+                showToast('This course has been deleted.', true);
+                return;
+            }
+            if (!currentCourse.isLinked && !currentCourse.isCustomCourse) {
+                if (currentCourse.handle && typeof currentCourse.handle.requestPermission === 'function') {
+                    try {
+                        if (await currentCourse.handle.requestPermission({ mode: 'read' }) !== 'granted') {
+                            showToast('Permission to access course files denied.', true);
+                            return;
+                        }
+                    } catch (e) {}
+                }
+                currentCourse.isLinked = true;
+            }
+
+            currentSubfolder = normalizedTopicPath || null;
+            window.currentCourse = currentCourse;
+            setMasterPlayerState('topic', currentCourse.id, normalizedTopicPath);
+
+            switchView('player-view');
+            if (lectureMenu) lectureMenu.classList.remove('hidden');
+            if (sidebarToggleBtn) sidebarToggleBtn.classList.remove('collapsed');
+            chapterListDiv.innerHTML = '<p style="text-align:center; padding: 20px;">Loading topic lectures...</p>';
+            toggleCompletedBtn.classList.add('hidden');
+
+            const addLectBtn = document.getElementById('add-custom-lectures-btn');
+            if (addLectBtn) {
+                addLectBtn.classList.toggle('hidden', !currentCourse.isCustomCourse);
+            }
+            const wrapper = document.getElementById('video-wrapper');
+            if (wrapper) wrapper.classList.remove('hidden');
+
+            if (!currentCourse.isCustomCourse && (!currentCourse.lectures || !currentCourse.chapters)) {
+                try {
+                    await refreshCourse(currentCourse.id, null);
+                } catch (error) {
+                    console.error('Failed to load course data:', error);
+                    chapterListDiv.innerHTML = `<p id="no-content-message">Error: Could not load course content.</p>`;
+                    return;
+                }
+            }
+
+            backToLibraryBtn.textContent = '← Back to Master Subject';
+            backToLibraryBtn.dataset.view = 'master-subject-view';
+            backToLibraryBtn.dataset.subfolder = normalizedTopicPath;
+            clearBookmarksBtn?.classList.remove('hidden');
+
+            let chaptersToDisplay = currentCourse.chapters || [];
+            if (normalizedTopicPath) {
+                const filtered = chaptersToDisplay.filter(
+                    ch => ch.name === normalizedTopicPath || ch.name.startsWith(normalizedTopicPath + '/') || normalizedTopicPath.startsWith(ch.name + '/')
+                );
+                if (filtered.length > 0) {
+                    chaptersToDisplay = filtered;
+                }
+                courseTitleMenu.textContent = `${currentCourse.title} - ${getSubfolderDisplayName(currentCourse, normalizedTopicPath)}`;
+            } else {
+                courseTitleMenu.textContent = currentCourse.title;
+            }
+
+            updateMenuProgress(normalizedTopicPath || null);
+            renderChapterList(chaptersToDisplay, lectureIdToPlay);
+
+            let liToPlay = null;
+            let resumeTime = startTime;
+            if (lectureIdToPlay) {
+                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${lectureIdToPlay}"]`);
+            }
+            if (!liToPlay && currentCourse.lastPlayedLecture) {
+                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${currentCourse.lastPlayedLecture.lectureId}"]`);
+                if (liToPlay && resumeTime === null) {
+                    resumeTime = currentCourse.lastPlayedLecture.currentTime || null;
+                }
+            }
+            if (!liToPlay) {
+                liToPlay = chapterListDiv.querySelector('li');
+            }
+            if (liToPlay) await playVideo(liToPlay, resumeTime);
+        }
+
+        async function renderMasterPlaylistPlayer(courseId, lectureIdToPlay = null) {
+            lastView = 'master-subject-view';
+            isCalendarMode = false;
+            currentCalendarLectures = [];
+            isStudyTogetherMode = false;
+            currentStudyTogetherStatus = null;
+            isMasterTopicMode = false;
+            isMasterPlaylistMode = true;
+
+            const saved = localStorage.getItem('courseflix_master_playlist');
+            let masterPlaylist = [];
+            if (saved) {
+                try { masterPlaylist = JSON.parse(saved); } catch (e) {}
+            }
+
+            const targetCourseId = courseId || masterPlaylist[0]?.courseId;
+            currentCourse = courses.find(c => String(c.id) === String(targetCourseId)) || courses[0] || null;
+            if (!currentCourse) {
+                showToast('Could not find courses for playlist.', true);
+                return;
+            }
+
+            currentSubfolder = null;
+            window.currentCourse = currentCourse;
+            setMasterPlayerState('playlist', currentCourse.id, '');
+
+            switchView('player-view');
+            if (lectureMenu) lectureMenu.classList.remove('hidden');
+            if (sidebarToggleBtn) sidebarToggleBtn.classList.remove('collapsed');
+            chapterListDiv.innerHTML = '<p style="text-align:center; padding: 20px;">Loading Master Subject playlist...</p>';
+
+            backToLibraryBtn.textContent = '← Back to Master Subject';
+            backToLibraryBtn.dataset.view = 'master-subject-view';
+            courseTitleMenu.textContent = 'Master Subject Playlist';
+            clearBookmarksBtn?.classList.add('hidden');
+            toggleCompletedBtn.classList.remove('hidden');
+
+            if (!masterPlaylist || masterPlaylist.length === 0) {
+                chapterListDiv.innerHTML = '<p id="no-content-message">Playlist is empty.</p>';
+                return;
+            }
+
+            // Preserve the user's exact topic sequence sequentially (using groupKey so distinct topics stay separate)
+            const chaptersToDisplay = [];
+            masterPlaylist.forEach(item => {
+                const groupKey = item.groupKey || item.courseTitle || 'Topic';
+                let ch = chaptersToDisplay[chaptersToDisplay.length - 1];
+                if (!ch || ch._groupKey !== groupKey) {
+                    ch = { name: item.courseTitle || 'Topic', _groupKey: groupKey, lectures: [] };
+                    chaptersToDisplay.push(ch);
+                }
+                const originalCourse = courses.find(c => String(c.id) === String(item.courseId));
+                if (originalCourse) {
+                    let fullLecture;
+                    if (originalCourse.lectures) {
+                        fullLecture = originalCourse.lectures.find(l => String(l.id) === String(item.lectureId));
+                        if (!fullLecture && typeof item.lectureId === 'number') {
+                            fullLecture = originalCourse.lectures[item.lectureId];
+                        }
+                    }
+                    if (!fullLecture && originalCourse.chapters) {
+                        for (const chapter of originalCourse.chapters) {
+                            if (chapter.lectures) {
+                                fullLecture = chapter.lectures.find(l => String(l.id) === String(item.lectureId));
+                                if (!fullLecture && typeof item.lectureId === 'number') {
+                                    fullLecture = chapter.lectures[item.lectureId];
+                                }
+                                if (fullLecture) break;
+                            }
+                        }
+                    }
+                    if (fullLecture) {
+                        const copy = { ...fullLecture };
+                        copy.overrideCourseId = item.courseId;
+                        ch.lectures.push(copy);
+                    }
+                }
+            });
+
+            isGoalsMode = true;
+            renderChapterList(chaptersToDisplay, lectureIdToPlay?.toString());
+            currentGoalsLectures = chaptersToDisplay.flatMap(ch => ch.lectures);
+            updateMenuProgress();
+
+            let liToPlay = null;
+            if (lectureIdToPlay !== null && lectureIdToPlay !== undefined) {
+                liToPlay = chapterListDiv.querySelector(`li[data-course-id="${targetCourseId}"][data-lecture-id="${lectureIdToPlay}"]`) ||
+                           chapterListDiv.querySelector(`li[data-lecture-id="${lectureIdToPlay}"]`);
+            }
+            if (!liToPlay) {
+                liToPlay = chapterListDiv.querySelector('li');
+            }
+            if (liToPlay) await playVideo(liToPlay, null);
+        }
+
+        window.renderMasterTopicPlayer = renderMasterTopicPlayer;
+        window.renderMasterPlaylistPlayer = renderMasterPlaylistPlayer;
 
         function renderChapterList(chaptersToDisplay, lectureIdToPlay = null) {
              chapterListDiv.innerHTML = '';
@@ -4212,6 +4424,14 @@ window.initCourseFlix = async function() {
                     if (typeof renderCalendarPlayer === 'function') {
                         await renderCalendarPlayer(event.data.courseId, event.data.lectureId);
                     }
+                } else if (event.data.action === 'playMasterTopic') {
+                    if (typeof renderMasterTopicPlayer === 'function') {
+                        await renderMasterTopicPlayer(event.data.courseId, event.data.topicPath, event.data.lectureId, event.data.currentTime);
+                    }
+                } else if (event.data.action === 'playMasterPlaylist') {
+                    if (typeof renderMasterPlaylistPlayer === 'function') {
+                        await renderMasterPlaylistPlayer(event.data.courseId, event.data.lectureId);
+                    }
                 }
             }
         });
@@ -4274,6 +4494,10 @@ window.initCourseFlix = async function() {
             userInteracted = true;
             videoPlayer.muted = false;
             unmuteBtn.classList.add('hidden');
+
+            if (e.target.closest('#master-subject-view')) {
+                return;
+            }
 
             if (e.target.closest('.enter-course-btn') && !e.target.closest('#dpp-course-grid') && !e.target.closest('#notes-course-grid')) { 
                 const btn = e.target.closest('.enter-course-btn');
@@ -5104,6 +5328,13 @@ window.initCourseFlix = async function() {
                 return;
             }
             const targetView = backToLibraryBtn.dataset.view || 'dashboard-view';
+            isMasterTopicMode = false;
+            isMasterPlaylistMode = false;
+            setMasterPlayerState(null);
+            if (targetView === 'master-subject-view') {
+                switchView('master-subject-view');
+                return;
+            }
             if (targetView === 'goals') {
                 switchView('goals-view');
                 return;
@@ -5196,7 +5427,7 @@ window.initCourseFlix = async function() {
                 // Also persist last played lecture to the course for cross-session resume
                 currentCourse.lastPlayedLecture = { lectureId, currentTime };
                 new Promise(r => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = r);
-                const state = { view: 'player-view', courseId: currentCourse.id, lectureId, currentTime, lastView, sidebarCollapsed: lectureMenu.classList.contains('hidden'), subfolder: currentSubfolder, isGoalsPlaylist: backToLibraryBtn.dataset.view === 'goals' };
+                const state = { view: 'player-view', courseId: currentCourse.id, lectureId, currentTime, lastView, sidebarCollapsed: lectureMenu.classList.contains('hidden'), subfolder: currentSubfolder, isGoalsPlaylist: backToLibraryBtn.dataset.view === 'goals', isMasterTopic: isMasterTopicMode, masterTopicPath: currentSubfolder || '', isMasterPlaylist: isMasterPlaylistMode };
                 sessionStorage.setItem('courseflixState', JSON.stringify(state));
             }
         }, 5000);
@@ -5208,7 +5439,7 @@ window.initCourseFlix = async function() {
                 // Save last played lecture synchronously via the existing course object
                 currentCourse.lastPlayedLecture = { lectureId, currentTime };
                 try { getStore(STORE_NAME, 'readwrite').put(currentCourse); } catch(e) {}
-                const state = { view: 'player-view', courseId: currentCourse.id, lectureId, currentTime, lastView, sidebarCollapsed: lectureMenu.classList.contains('hidden'), subfolder: currentSubfolder, isGoalsPlaylist: backToLibraryBtn.dataset.view === 'goals' };
+                const state = { view: 'player-view', courseId: currentCourse.id, lectureId, currentTime, lastView, sidebarCollapsed: lectureMenu.classList.contains('hidden'), subfolder: currentSubfolder, isGoalsPlaylist: backToLibraryBtn.dataset.view === 'goals', isMasterTopic: isMasterTopicMode, masterTopicPath: currentSubfolder || '', isMasterPlaylist: isMasterPlaylistMode };
                 sessionStorage.setItem('courseflixState', JSON.stringify(state));
             }
         });
@@ -5625,6 +5856,7 @@ window.initCourseFlix = async function() {
                         course.thumbnail = event.target.result; 
                     }
                     await new Promise(r => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = r);
+                    window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
                     
                     if (subfolder) {
                         const parentPath = getParentPath(subfolder);
@@ -11617,7 +11849,14 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                         if (sidebarToggleBtn) sidebarToggleBtn.classList.remove('collapsed');
                         const courseExists = courses.some(c => String(c.id) === String(savedState.courseId));
                         if (courseExists) {
-                          if (savedState.isGoalsPlaylist) {
+                          if (savedState.isMasterPlaylist) {
+                              await renderMasterPlaylistPlayer(savedState.courseId, savedState.lectureId);
+                              if (savedState.currentTime) {
+                                  videoPlayer.currentTime = savedState.currentTime;
+                              }
+                          } else if (savedState.isMasterTopic) {
+                              await renderMasterTopicPlayer(savedState.courseId, savedState.masterTopicPath || '', savedState.lectureId, savedState.currentTime);
+                          } else if (savedState.isGoalsPlaylist) {
                               await renderGoalsPlayer(savedState.courseId, savedState.lectureId);
                               if (savedState.currentTime) {
                                   videoPlayer.currentTime = savedState.currentTime;

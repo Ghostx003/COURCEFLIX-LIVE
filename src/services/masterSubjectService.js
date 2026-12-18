@@ -1,0 +1,446 @@
+/**
+ * Master Subject Service
+ * Manages custom topic selections across multiple subjects & teachers,
+ * topic-level progress computation, and Goals-compatible cross-subject playlists.
+ */
+
+import {
+    isSubfolderPathHidden,
+    resolveSubfolderThumbnail,
+    naturalSortByNameOnly
+} from '../utils/subcourseUtils.js';
+import { getLectureProgress } from './progressService.js';
+import { pushAppStateKeys } from './tailscaleSyncService.js';
+
+export const MASTER_TOPICS_STORAGE_KEY = 'courseflix_master_subject_topics';
+export const MASTER_PLAYLIST_STORAGE_KEY = 'courseflix_master_playlist';
+export const MASTER_UPDATED_EVENT = 'courseflix:master-subject-updated';
+
+const GENERIC_FACULTY_NAMES = new Set([
+    '',
+    'n/a',
+    'n/a faculty',
+    'unknown',
+    'unknown faculty',
+    'multiple faculty',
+    'multiple'
+]);
+
+function isGenericFaculty(name) {
+    if (!name || typeof name !== 'string') return true;
+    return GENERIC_FACULTY_NAMES.has(name.trim().toLowerCase());
+}
+
+function getFacultyAliases() {
+    try {
+        const raw = localStorage.getItem('courseflix_faculty_aliases');
+        return raw ? JSON.parse(raw) : {};
+    } catch {
+        return {};
+    }
+}
+
+function resolveFacultyAlias(name, aliases) {
+    if (!name) return '';
+    let current = name.trim();
+    const visited = new Set([current]);
+    while (aliases && aliases[current]) {
+        const next = String(aliases[current]).trim();
+        if (!next || visited.has(next)) break;
+        visited.add(next);
+        current = next;
+    }
+    return current;
+}
+
+function getSubCourseEntry(course, path) {
+    if (!course?.subCourseData || !path) return null;
+    if (course.subCourseData[path]) return course.subCourseData[path];
+    const lower = path.toLowerCase();
+    for (const key of Object.keys(course.subCourseData)) {
+        if (key.toLowerCase() === lower) {
+            return course.subCourseData[key];
+        }
+    }
+    return null;
+}
+
+function resolveTopicTeacher(course, chapterPath, aliases) {
+    if (!course) return 'General Faculty';
+    if (chapterPath) {
+        const parts = chapterPath.split('/');
+        for (let i = parts.length; i > 0; i--) {
+            const candidatePath = parts.slice(0, i).join('/');
+            const entry = getSubCourseEntry(course, candidatePath);
+            if (entry?.facultyName && !isGenericFaculty(entry.facultyName)) {
+                return resolveFacultyAlias(entry.facultyName, aliases);
+            }
+        }
+        if (parts.length >= 2 && isGenericFaculty(course.facultyName)) {
+            return resolveFacultyAlias(parts[0], aliases);
+        }
+    }
+    if (course.facultyName && !isGenericFaculty(course.facultyName)) {
+        return resolveFacultyAlias(course.facultyName, aliases);
+    }
+    if (chapterPath && chapterPath.includes('/')) {
+        return resolveFacultyAlias(chapterPath.split('/')[0], aliases);
+    }
+    return 'General Faculty';
+}
+
+function resolveTopicDisplayName(course, chapterPath, subjectName) {
+    if (!chapterPath) {
+        return `${subjectName} Course`;
+    }
+    const entry = getSubCourseEntry(course, chapterPath);
+    if (entry?.customName && entry.customName.trim()) {
+        const custom = entry.customName.trim();
+        if (custom.toLowerCase() !== subjectName.trim().toLowerCase()) {
+            return custom;
+        }
+    }
+    if (chapterPath === 'Main Content') {
+        return `${subjectName} Course`;
+    }
+    const parts = chapterPath.split('/');
+    if (parts.length >= 2) {
+        return parts.slice(1).join(' / ');
+    }
+    return chapterPath;
+}
+
+/**
+ * Computes progress statistics for an arbitrary list of lectures in a course,
+ * matching CourseFlix's calculateCourseProgress rules.
+ */
+export function computeTopicStats(courseId, lectures = []) {
+    if (!Array.isArray(lectures) || lectures.length === 0) {
+        return {
+            total: 0,
+            completed: 0,
+            percentage: 0,
+            totalDuration: 0,
+            completedDuration: 0,
+            remainingDuration: 0
+        };
+    }
+
+    let knownDur = 0;
+    let knownCount = 0;
+    for (let i = 0; i < lectures.length; i++) {
+        const d = lectures[i]?.duration || 0;
+        if (d > 0) {
+            knownDur += d;
+            knownCount++;
+        }
+    }
+    const avgDuration = knownCount > 0 ? knownDur / knownCount : 0;
+
+    let completed = 0;
+    let totalDuration = 0;
+    let completedDuration = 0;
+
+    for (let i = 0; i < lectures.length; i++) {
+        const lec = lectures[i];
+        const dur = (lec.duration && lec.duration > 0) ? lec.duration : avgDuration;
+        const actualCourseId = lec.overrideCourseId || courseId;
+        const prog = getLectureProgress(actualCourseId, lec.id);
+        const isCompleted = !!(prog && prog.completed);
+
+        totalDuration += dur;
+        if (isCompleted) {
+            completed++;
+            completedDuration += dur;
+        }
+    }
+
+    const total = lectures.length;
+    const remainingDuration = Math.max(0, totalDuration - completedDuration);
+    const percentage = total > 0 ? (completed / total) * 100 : 0;
+
+    return {
+        total,
+        completed,
+        percentage,
+        totalDuration,
+        completedDuration,
+        remainingDuration
+    };
+}
+
+export function buildTopicId(courseId, topicPath = '') {
+    return `${String(courseId)}::${String(topicPath || '')}`;
+}
+
+/**
+ * Builds the Subject -> Teacher -> Topics hierarchy from all available courses.
+ * Includes all non-deleted topics regardless of dashboard `isIgnored` status so users
+ * can combine topics from any teacher into their Master Subject.
+ */
+export function buildSubjectCatalog(courses = []) {
+    if (!Array.isArray(courses)) return [];
+    const aliases = getFacultyAliases();
+    const sortedCourses = [...courses].sort((a, b) => (a.order || 0) - (b.order || 0));
+
+    const subjects = [];
+
+    for (const course of sortedCourses) {
+        if (!course || course.id === undefined || course.id === null) continue;
+        const subjectName = course.title || course.name || course.folderName || 'Untitled Subject';
+        const teacherMap = new Map(); // normalizedTeacher -> { teacherName, topics: [] }
+
+        const addTopicToTeacher = (topicPath, lectures) => {
+            if (!Array.isArray(lectures) || lectures.length === 0) return;
+            const teacherName = resolveTopicTeacher(course, topicPath, aliases);
+            const teacherKey = teacherName.trim().toLowerCase();
+            const topicName = resolveTopicDisplayName(course, topicPath, subjectName);
+            const stats = computeTopicStats(course.id, lectures);
+
+            if (!teacherMap.has(teacherKey)) {
+                teacherMap.set(teacherKey, {
+                    teacherKey,
+                    teacherName,
+                    topics: []
+                });
+            }
+
+            teacherMap.get(teacherKey).topics.push({
+                id: buildTopicId(course.id, topicPath),
+                courseId: course.id,
+                subjectName,
+                teacherName,
+                topicPath,
+                topicName,
+                lectures,
+                stats,
+                thumbnail: resolveSubfolderThumbnail(course, topicPath)
+            });
+        };
+
+        const chapters = Array.isArray(course.chapters) ? course.chapters : [];
+        if (chapters.length > 0) {
+            for (const ch of chapters) {
+                if (!ch || !ch.name) continue;
+                if (isSubfolderPathHidden(course, ch.name)) continue;
+                const chEntry = getSubCourseEntry(course, ch.name);
+                if (chEntry?.hidden) continue;
+                const lectures = Array.isArray(ch.lectures) ? ch.lectures : [];
+                addTopicToTeacher(ch.name, lectures);
+            }
+        }
+
+        // Fallback for courses that store lectures directly without chapters
+        if (teacherMap.size === 0 && Array.isArray(course.lectures) && course.lectures.length > 0) {
+            addTopicToTeacher('', course.lectures);
+        }
+
+        if (teacherMap.size === 0) continue;
+
+        // Unify "Name" and "Name Sir" within the same subject (e.g. "PUNEET" + "PUNEET SIR")
+        const keys = Array.from(teacherMap.keys());
+        for (const key of keys) {
+            if (!teacherMap.has(key)) continue;
+            const sirKey = `${key} sir`;
+            if (teacherMap.has(sirKey)) {
+                const baseGroup = teacherMap.get(key);
+                const sirGroup = teacherMap.get(sirKey);
+                sirGroup.topics.push(...baseGroup.topics);
+                sirGroup.topics.forEach(t => {
+                    t.teacherName = sirGroup.teacherName;
+                });
+                teacherMap.delete(key);
+            }
+        }
+
+        const teachers = Array.from(teacherMap.values()).map(t => ({
+            ...t,
+            topics: [...t.topics].sort((a, b) => naturalSortByNameOnly(a.topicName, b.topicName))
+        })).sort((a, b) => naturalSortByNameOnly(a.teacherName, b.teacherName));
+
+        const totalTopics = teachers.reduce((sum, t) => sum + t.topics.length, 0);
+
+        subjects.push({
+            courseId: course.id,
+            subjectName,
+            thumbnail: course.thumbnail || (course.thumbnailFilename ? `/api/thumbnails/${course.thumbnailFilename}` : null),
+            teachers,
+            totalTopics
+        });
+    }
+
+    return subjects;
+}
+
+/**
+ * Loads saved Master Subject topic selections from localStorage.
+ */
+export function loadMasterSubjectTopics() {
+    try {
+        const raw = localStorage.getItem(MASTER_TOPICS_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+/**
+ * Persists Master Subject topic selections to localStorage & Tailscale state sync.
+ */
+export function saveMasterSubjectTopics(topics = []) {
+    const clean = (Array.isArray(topics) ? topics : []).map(t => ({
+        id: t.id || buildTopicId(t.courseId, t.topicPath),
+        courseId: t.courseId,
+        topicPath: t.topicPath || '',
+        subjectName: t.subjectName || '',
+        topicName: t.topicName || '',
+        teacherName: t.teacherName || ''
+    }));
+
+    try {
+        localStorage.setItem(MASTER_TOPICS_STORAGE_KEY, JSON.stringify(clean));
+    } catch (e) {
+        console.warn('[masterSubjectService] Failed to save master topics:', e);
+    }
+
+    pushAppStateKeys([MASTER_TOPICS_STORAGE_KEY]).catch(() => {});
+
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent(MASTER_UPDATED_EVENT, { detail: { topics: clean } }));
+    }
+    return clean;
+}
+
+/**
+ * Hydrates saved Master Subject topics against live `courses` and `courseProgress`.
+ */
+export function resolveMasterSubjectTopics(savedTopics = [], courses = []) {
+    if (!Array.isArray(savedTopics) || savedTopics.length === 0) return [];
+    const aliases = getFacultyAliases();
+    const courseMap = new Map((courses || []).map(c => [String(c.id), c]));
+
+    return savedTopics.map(saved => {
+        const topicPath = saved.topicPath || '';
+        const id = saved.id || buildTopicId(saved.courseId, topicPath);
+        const course = courseMap.get(String(saved.courseId));
+
+        if (!course) {
+            return {
+                ...saved,
+                id,
+                topicPath,
+                lectures: [],
+                stats: {
+                    total: 0,
+                    completed: 0,
+                    percentage: 0,
+                    totalDuration: 0,
+                    completedDuration: 0,
+                    remainingDuration: 0
+                },
+                thumbnail: null,
+                isMissingCourse: (courses || []).length > 0
+            };
+        }
+
+        const subjectName = course.title || course.name || saved.subjectName || 'Subject';
+        const topicName = resolveTopicDisplayName(course, topicPath, subjectName);
+        const teacherName = resolveTopicTeacher(course, topicPath, aliases) || saved.teacherName || 'General Faculty';
+
+        let lectures = [];
+        if (topicPath) {
+            const matchingChapters = (course.chapters || []).filter(
+                ch => ch.name === topicPath || ch.name.startsWith(topicPath + '/')
+            );
+            if (matchingChapters.length > 0) {
+                lectures = matchingChapters.flatMap(ch => ch.lectures || []);
+            } else if (Array.isArray(course.lectures)) {
+                lectures = course.lectures.filter(
+                    l => l.chapter === topicPath || (l.chapter || '').startsWith(topicPath + '/')
+                );
+            }
+        } else {
+            lectures = Array.isArray(course.lectures) ? course.lectures : [];
+        }
+
+        const stats = computeTopicStats(course.id, lectures);
+        const thumbnail = resolveSubfolderThumbnail(course, topicPath);
+
+        return {
+            id,
+            courseId: course.id,
+            topicPath,
+            subjectName,
+            topicName,
+            teacherName,
+            lectures,
+            stats,
+            thumbnail,
+            course,
+            isMissingCourse: false
+        };
+    });
+}
+
+/**
+ * Generates a Goals-compatible sequential playlist from an ordered list of resolved Master Subject topics.
+ */
+export function buildMasterPlaylistItems(orderedTopics = [], options = {}) {
+    const {
+        uncompletedOnly = true,
+        maxPerTopic = null
+    } = options;
+
+    const playlist = [];
+
+    for (const topic of orderedTopics) {
+        if (!topic || !Array.isArray(topic.lectures)) continue;
+        let addedForTopic = 0;
+
+        for (let i = 0; i < topic.lectures.length; i++) {
+            if (maxPerTopic && maxPerTopic > 0 && addedForTopic >= maxPerTopic) break;
+            const lec = topic.lectures[i];
+            const prog = getLectureProgress(topic.courseId, lec.id);
+            const isCompleted = !!(prog && prog.completed);
+            if (uncompletedOnly && isCompleted) continue;
+
+            playlist.push({
+                courseId: topic.courseId,
+                courseTitle: `${topic.subjectName} — ${topic.topicName}`,
+                subjectName: topic.subjectName,
+                topicName: topic.topicName,
+                groupKey: topic.id,
+                lectureId: lec.id,
+                title: lec.displayName || lec.title || lec.name || `Lecture ${i + 1}`,
+                duration: lec.duration || 0,
+                chName: lec.chapter || topic.topicPath || '',
+                facultyName: topic.teacherName
+            });
+            addedForTopic++;
+        }
+    }
+
+    return playlist;
+}
+
+export function loadMasterPlaylist() {
+    try {
+        const raw = localStorage.getItem(MASTER_PLAYLIST_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+}
+
+export function saveMasterPlaylist(playlist = []) {
+    try {
+        localStorage.setItem(MASTER_PLAYLIST_STORAGE_KEY, JSON.stringify(playlist));
+    } catch (e) {
+        console.warn('[masterSubjectService] Failed to save master playlist:', e);
+    }
+    pushAppStateKeys([MASTER_PLAYLIST_STORAGE_KEY]).catch(() => {});
+}

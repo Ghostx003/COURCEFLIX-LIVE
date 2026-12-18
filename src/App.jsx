@@ -6,6 +6,7 @@ import Navbar from './components/Navbar';
 import HomeView from './components/views/HomeView';
 import DashboardViewElView from './components/views/DashboardViewElView';
 import GoalsView from './components/views/GoalsView';
+import MasterSubjectView from './components/views/MasterSubjectView';
 import PlanView from './components/views/PlanView';
 import ProgressView from './components/views/ProgressView';
 import SubcourseView from './components/views/SubcourseView';
@@ -179,6 +180,7 @@ export default function App() {
           <HomeView />
           <DashboardViewElView />
           <GoalsView />
+          <MasterSubjectView />
           <PlanView />
           <ProgressView />
           <SubcourseView />

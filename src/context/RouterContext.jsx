@@ -116,7 +116,10 @@ function resolveInitialRoute() {
                         currentTime: saved.currentTime,
                         subfolder: saved.subfolder,
                         lastView: saved.lastView,
-                        isGoalsPlaylist: saved.isGoalsPlaylist
+                        isGoalsPlaylist: saved.isGoalsPlaylist,
+                        isMasterTopic: saved.isMasterTopic,
+                        masterTopicPath: saved.masterTopicPath,
+                        isMasterPlaylist: saved.isMasterPlaylist
                     }
                 };
             }

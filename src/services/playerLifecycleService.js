@@ -13,6 +13,12 @@ export function handleLeavingPlayer(options = { clearSession: true }) {
 
     // 1. Reset custom lecture tracking state
     window.customLectureTracking = null;
+    if (window.__masterSubjectPlayerState) {
+        window.__masterSubjectPlayerState = { mode: null, courseId: null, topicPath: '' };
+        window.dispatchEvent(new CustomEvent('master-subject:player-state', {
+            detail: window.__masterSubjectPlayerState
+        }));
+    }
 
     // 2. Clear player session state if requested
     if (options && options.clearSession) {

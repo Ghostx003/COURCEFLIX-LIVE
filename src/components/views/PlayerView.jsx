@@ -1,5 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import FloatingTimer from './FloatingTimer';
+import MasterPlayerTopicSidebar from '../master/MasterPlayerTopicSidebar';
 
 const PlayerView = memo(function PlayerView() {
   const wrapperRef = useRef(null);
@@ -175,6 +176,7 @@ const PlayerView = memo(function PlayerView() {
                     <div className="menu-progress-text"></div>
                 </div>
             </div>
+            <MasterPlayerTopicSidebar />
             <div id="chapter-list"></div>
         </div>
         <div className="player-content-wrapper">

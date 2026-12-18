@@ -259,6 +259,7 @@ export default function Navbar() {
             <a href="#history-view" className="nav-link" data-view="history-view" onClick={(e) => { e.preventDefault(); handleToggleMode('history-view'); }}><i className="fas fa-history" style={{"marginRight":"4px"}}></i> History</a>
             <a href="#faculty-view" className="nav-link" data-view="faculty-view" onClick={(e) => { e.preventDefault(); handleToggleMode('faculty-view'); }}><i className="fas fa-chalkboard-teacher" style={{"marginRight":"4px"}}></i> Faculty</a>
             <a href="#goals-view" className="nav-link" data-view="goals-view" onClick={(e) => { e.preventDefault(); handleToggleMode('goals-view'); }}><i className="fas fa-bullseye" style={{"marginRight":"4px"}}></i> Goals</a>
+            <a href="#master-subject-view" className="nav-link" data-view="master-subject-view" onClick={(e) => { e.preventDefault(); handleToggleMode('master-subject-view'); }}><i className="fas fa-layer-group" style={{"marginRight":"4px"}}></i> Master Subject</a>
             <button 
                 id="completion-feature-btn" 
                 className="nav-link completion-btn"
