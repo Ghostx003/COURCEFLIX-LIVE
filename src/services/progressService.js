@@ -62,6 +62,58 @@ export function isProgressLoaded() {
  * @param {boolean} [force=false]
  * @returns {Promise<Object>} Map of progress records
  */
+async function syncProgressWithServer() {
+    if (typeof window !== 'undefined' && window.__courseflixServerAvailable === false) return false;
+    let changed = false;
+    try {
+        const fetchOpts = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
+            ? { signal: AbortSignal.timeout(3500) }
+            : undefined;
+        const res = await fetch('/api/progress', fetchOpts);
+        if (res.status === 404) {
+            if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
+            return false;
+        }
+        if (!res.ok) return false;
+
+        if (typeof window !== 'undefined') window.__courseflixServerAvailable = true;
+        const srvProgress = await res.json();
+        if (srvProgress && typeof srvProgress === 'object') {
+            const toPush = {};
+            for (const [pid, srvItem] of Object.entries(srvProgress)) {
+                if (!srvItem || !pid) continue;
+                const localItem = courseProgress[pid];
+                const srvTs = srvItem.lastUpdated || (srvItem.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
+                const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
+                if (!localItem || srvTs > localTs) {
+                    const merged = { ...(localItem || {}), ...srvItem, id: pid };
+                    courseProgress[pid] = merged;
+                    await repoPutProgress(merged);
+                    changed = true;
+                }
+            }
+            for (const [pid, localItem] of Object.entries(courseProgress)) {
+                const srvItem = srvProgress[pid];
+                const srvTs = srvItem?.lastUpdated || (srvItem?.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
+                const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
+                if (!srvItem || localTs > srvTs) {
+                    toPush[pid] = localItem;
+                }
+            }
+            if (Object.keys(toPush).length > 0) {
+                fetch('/api/progress', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ bulk: toPush })
+                }).catch(() => {});
+            }
+        }
+    } catch {
+        // Server sync is optional if offline
+    }
+    return changed;
+}
+
 export async function loadAllProgress(force = false) {
     if (!force && inFlightLoadPromise) {
         return inFlightLoadPromise;
@@ -77,48 +129,22 @@ export async function loadAllProgress(force = false) {
                 }
             });
 
-            // Two-way sync with Tailscale server (/api/progress)
-            if (typeof window === 'undefined' || window.__courseflixServerAvailable !== false) {
-                try {
-                    const res = await fetch('/api/progress');
-                    if (res.status === 404) {
-                        if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
-                    } else if (res.ok) {
-                        if (typeof window !== 'undefined') window.__courseflixServerAvailable = true;
-                        const srvProgress = await res.json();
-                        if (srvProgress && typeof srvProgress === 'object') {
-                            const toPush = {};
-                            for (const [pid, srvItem] of Object.entries(srvProgress)) {
-                                if (!srvItem || !pid) continue;
-                                const localItem = courseProgress[pid];
-                                const srvTs = srvItem.lastUpdated || (srvItem.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
-                                const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
-                                if (!localItem || srvTs > localTs) {
-                                    const merged = { ...(localItem || {}), ...srvItem, id: pid };
-                                    courseProgress[pid] = merged;
-                                    await repoPutProgress(merged);
-                                }
+            if (!allProgressList || allProgressList.length === 0) {
+                await syncProgressWithServer();
+            } else {
+                // Return local IndexedDB progress immediately; sync optional Tailscale progress in background
+                syncProgressWithServer().then(changed => {
+                    if (changed) {
+                        courseProgressCache.clear();
+                        if (typeof window !== 'undefined') {
+                            window.courseProgress = courseProgress;
+                            if (Array.isArray(window.courses)) {
+                                window.courses.forEach(c => calculateCourseProgress(c, true));
                             }
-                            for (const [pid, localItem] of Object.entries(courseProgress)) {
-                                const srvItem = srvProgress[pid];
-                                const srvTs = srvItem?.lastUpdated || (srvItem?.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
-                                const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
-                                if (!srvItem || localTs > srvTs) {
-                                    toPush[pid] = localItem;
-                                }
-                            }
-                            if (Object.keys(toPush).length > 0) {
-                                fetch('/api/progress', {
-                                    method: 'POST',
-                                    headers: { 'Content-Type': 'application/json' },
-                                    body: JSON.stringify({ bulk: toPush })
-                                }).catch(() => {});
-                            }
+                            window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
                         }
                     }
-                } catch (syncErr) {
-                    // Server sync is optional if offline
-                }
+                }).catch(() => {});
             }
 
             courseProgressCache.clear();

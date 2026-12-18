@@ -35,6 +35,129 @@ let inFlightCoursesPromise = null;
  * Deduplicates simultaneous startup calls.
  * @returns {Promise<Array<Object>>}
  */
+async function syncCoursesWithServer(courses) {
+    const srvKnownUnavailable = typeof window !== 'undefined' && window.__courseflixServerAvailable === false;
+    if (srvKnownUnavailable) return false;
+
+    let changed = false;
+    try {
+        const fetchOpts = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
+            ? { signal: AbortSignal.timeout(3500) }
+            : undefined;
+        const res = await fetch('/api/courses', fetchOpts);
+        if (res.status === 404) {
+            if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
+            return false;
+        }
+        if (!res.ok) return false;
+
+        if (typeof window !== 'undefined') window.__courseflixServerAvailable = true;
+        const data = await res.json();
+        if (data && Array.isArray(data.deletedCourseIds) && data.deletedCourseIds.length > 0) {
+            const deletedSet = new Set(data.deletedCourseIds.map(String));
+            const kept = [];
+            for (const c of (courses || [])) {
+                if (deletedSet.has(String(c.id))) {
+                    await repoDeleteCourse(parseCourseId(c.id)).catch(() => {});
+                    changed = true;
+                } else {
+                    kept.push(c);
+                }
+            }
+            courses.length = 0;
+            courses.push(...kept);
+        }
+        if (data && Array.isArray(data.courses) && data.courses.length > 0) {
+            const localMap = new Map((courses || []).map(c => [String(c.id), c]));
+            for (const srvCourse of data.courses) {
+                const existing = localMap.get(String(srvCourse.id)) || (courses || []).find(c => c.title === srvCourse.title);
+                if (!existing) {
+                    srvCourse.isLinked = true;
+                    srvCourse.isServerBacked = true;
+                    await repoPutCourse(srvCourse);
+                    courses.push(srvCourse);
+                    changed = true;
+                } else {
+                    let updated = false;
+                    if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
+                        existing.thumbnail = srvCourse.thumbnail;
+                        updated = true;
+                    }
+                    if (srvCourse.thumbnailFilename) {
+                        existing.thumbnailFilename = srvCourse.thumbnailFilename;
+                    }
+                    if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
+                        existing.rating = srvCourse.rating;
+                        updated = true;
+                    }
+                    if (srvCourse.isSplitView !== undefined && existing.isSplitView !== srvCourse.isSplitView) {
+                        existing.isSplitView = srvCourse.isSplitView;
+                        updated = true;
+                    }
+                    if (srvCourse.isIgnored !== undefined && existing.isIgnored !== srvCourse.isIgnored) {
+                        existing.isIgnored = srvCourse.isIgnored;
+                        delete existing.stats;
+                        delete existing.subCourseStats;
+                        invalidateCourseProgressCache(existing.id);
+                        updated = true;
+                    }
+                    if (srvCourse.order !== undefined && existing.order !== srvCourse.order) {
+                        existing.order = srvCourse.order;
+                        updated = true;
+                    }
+                    if (srvCourse.facultyName && !existing.facultyName) {
+                        existing.facultyName = srvCourse.facultyName;
+                        updated = true;
+                    }
+                    if (srvCourse.subCourseData && Object.keys(srvCourse.subCourseData).length > 0) {
+                        existing.subCourseData = { ...(existing.subCourseData || {}), ...srvCourse.subCourseData };
+                        delete existing.stats;
+                        delete existing.subCourseStats;
+                        invalidateCourseProgressCache(existing.id);
+                        updated = true;
+                    }
+                    if (srvCourse.diskPath && !existing.diskPath) {
+                        existing.diskPath = srvCourse.diskPath;
+                        updated = true;
+                    }
+                    existing.isLinked = true;
+                    existing.isServerBacked = true;
+                    if (updated) {
+                        await repoPutCourse(existing);
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        const srvIds = new Set((data?.courses || []).map(c => String(c.id)));
+        const missingOnServer = (courses || []).filter(c => !srvIds.has(String(c.id)));
+        if (missingOnServer.length > 0) {
+            const payload = missingOnServer.map(c => {
+                const clone = { ...c };
+                delete clone.handle;
+                if (Array.isArray(clone.lectures)) {
+                    clone.lectures = clone.lectures.map(l => {
+                        const lClone = { ...l };
+                        delete lClone.handle;
+                        delete lClone.file;
+                        return lClone;
+                    });
+                }
+                return clone;
+            });
+            fetch('/api/sync/courses', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ courses: payload })
+            }).catch(() => {});
+        }
+    } catch {
+        // Server fetch is optional if offline or timed out
+    }
+    return changed;
+}
+
 export async function getCourses() {
     if (inFlightCoursesPromise) {
         return inFlightCoursesPromise;
@@ -44,116 +167,17 @@ export async function getCourses() {
         try {
             let courses = await repoGetAllCourses();
 
-            // Check Tailscale media server catalog (skip if already detected as unavailable)
-            const srvKnownUnavailable = typeof window !== 'undefined' && window.__courseflixServerAvailable === false;
-            if (!srvKnownUnavailable) {
-                try {
-                    const res = await fetch('/api/courses');
-                    if (res.status === 404) {
-                        if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
-                    } else if (res.ok) {
-                        if (typeof window !== 'undefined') window.__courseflixServerAvailable = true;
-                        const data = await res.json();
-                        if (data && Array.isArray(data.deletedCourseIds) && data.deletedCourseIds.length > 0) {
-                            const deletedSet = new Set(data.deletedCourseIds.map(String));
-                            const kept = [];
-                            for (const c of (courses || [])) {
-                                if (deletedSet.has(String(c.id))) {
-                                    await repoDeleteCourse(parseCourseId(c.id)).catch(() => {});
-                                } else {
-                                    kept.push(c);
-                                }
-                            }
-                            courses = kept;
-                        }
-                        if (data && Array.isArray(data.courses) && data.courses.length > 0) {
-                            const localMap = new Map((courses || []).map(c => [String(c.id), c]));
-                            for (const srvCourse of data.courses) {
-                                const existing = localMap.get(String(srvCourse.id)) || (courses || []).find(c => c.title === srvCourse.title);
-                                if (!existing) {
-                                    srvCourse.isLinked = true;
-                                    srvCourse.isServerBacked = true;
-                                    await repoPutCourse(srvCourse);
-                                    courses.push(srvCourse);
-                                } else {
-                                    let updated = false;
-                                    if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
-                                        existing.thumbnail = srvCourse.thumbnail;
-                                        updated = true;
-                                    }
-                                    if (srvCourse.thumbnailFilename) {
-                                        existing.thumbnailFilename = srvCourse.thumbnailFilename;
-                                    }
-                                    if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
-                                        existing.rating = srvCourse.rating;
-                                        updated = true;
-                                    }
-                                    if (srvCourse.isSplitView !== undefined && existing.isSplitView !== srvCourse.isSplitView) {
-                                        existing.isSplitView = srvCourse.isSplitView;
-                                        updated = true;
-                                    }
-                                    if (srvCourse.isIgnored !== undefined && existing.isIgnored !== srvCourse.isIgnored) {
-                                        existing.isIgnored = srvCourse.isIgnored;
-                                        delete existing.stats;
-                                        delete existing.subCourseStats;
-                                        invalidateCourseProgressCache(existing.id);
-                                        updated = true;
-                                    }
-                                    if (srvCourse.order !== undefined && existing.order !== srvCourse.order) {
-                                        existing.order = srvCourse.order;
-                                        updated = true;
-                                    }
-                                    if (srvCourse.facultyName && !existing.facultyName) {
-                                        existing.facultyName = srvCourse.facultyName;
-                                        updated = true;
-                                    }
-                                    if (srvCourse.subCourseData && Object.keys(srvCourse.subCourseData).length > 0) {
-                                        existing.subCourseData = { ...(existing.subCourseData || {}), ...srvCourse.subCourseData };
-                                        delete existing.stats;
-                                        delete existing.subCourseStats;
-                                        invalidateCourseProgressCache(existing.id);
-                                        updated = true;
-                                    }
-                                    if (srvCourse.diskPath && !existing.diskPath) {
-                                        existing.diskPath = srvCourse.diskPath;
-                                        updated = true;
-                                    }
-                                    existing.isLinked = true;
-                                    existing.isServerBacked = true;
-                                    if (updated) {
-                                        await repoPutCourse(existing);
-                                    }
-                                }
-                            }
-                        }
-
-                        // Push any local courses missing from server catalog
-                        const srvIds = new Set((data?.courses || []).map(c => String(c.id)));
-                        const missingOnServer = (courses || []).filter(c => !srvIds.has(String(c.id)));
-                        if (missingOnServer.length > 0) {
-                            const payload = missingOnServer.map(c => {
-                                const clone = { ...c };
-                                delete clone.handle;
-                                if (Array.isArray(clone.lectures)) {
-                                    clone.lectures = clone.lectures.map(l => {
-                                        const lClone = { ...l };
-                                        delete lClone.handle;
-                                        delete lClone.file;
-                                        return lClone;
-                                    });
-                                }
-                                return clone;
-                            });
-                            fetch('/api/sync/courses', {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ courses: payload })
-                            }).catch(() => {});
-                        }
+            if (!courses || courses.length === 0) {
+                courses = courses || [];
+                await syncCoursesWithServer(courses);
+            } else {
+                // Return local IndexedDB catalog immediately (~10ms); sync optional Tailscale catalog in background
+                syncCoursesWithServer(courses).then(changed => {
+                    if (changed && typeof window !== 'undefined') {
+                        window.courses = courses.map(normalizeCourse);
+                        window.dispatchEvent(new CustomEvent('courseflix:courses-loaded', { detail: { courses: window.courses } }));
                     }
-                } catch (e) {
-                    // Server fetch is optional if offline
-                }
+                }).catch(() => {});
             }
 
             const normalized = (courses || []).map(normalizeCourse);

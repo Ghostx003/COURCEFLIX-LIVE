@@ -157,6 +157,70 @@ export default function MakePlaylistModal({
         };
     }, [step, generatedItems, livePreviewItems]);
 
+    // Group generated items sequentially (only computed while preview step is open & active)
+    const { groupedPreviewRaw, previewSubjects, groupedPreview } = useMemo(() => {
+        if (!isOpen || step !== 'preview') {
+            return { groupedPreviewRaw: [], previewSubjects: [], groupedPreview: [] };
+        }
+        const raw = [];
+        generatedItems.forEach(item => {
+            const prog = getLectureProgress(item.courseId, item.lectureId);
+            const isDone = !!(prog && prog.completed);
+            const itemRemainingDur = isDone ? 0 : (item.duration || 0);
+            const subjectLabel = (
+                item.subjectName
+                || (typeof item.courseTitle === 'string' && item.courseTitle.includes(' — ')
+                    ? item.courseTitle.split(' — ')[0]
+                    : 'Subject')
+            ).trim();
+            const lastGroup = raw[raw.length - 1];
+            if (lastGroup && lastGroup.groupKey === item.groupKey) {
+                lastGroup.items.push({ ...item, isDone });
+                lastGroup.remainingDuration += itemRemainingDur;
+                if (!isDone) lastGroup.remainingCount += 1;
+                else lastGroup.completedCount += 1;
+            } else {
+                raw.push({
+                    instanceKey: `${item.groupKey}_${raw.length}`,
+                    groupKey: item.groupKey,
+                    subjectName: subjectLabel,
+                    teacherName: item.facultyName,
+                    topicName: item.topicName || item.courseTitle,
+                    title: item.courseTitle,
+                    _originalIndex: raw.length,
+                    remainingDuration: itemRemainingDur,
+                    remainingCount: isDone ? 0 : 1,
+                    completedCount: isDone ? 1 : 0,
+                    items: [{ ...item, isDone }]
+                });
+            }
+        });
+
+        const subjects = Array.from(new Set(raw.map(g => g.subjectName).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+        const filtered = raw
+            .map(g => {
+                const sourceStats = topicMap.get(g.groupKey)?.stats;
+                const totalCount = sourceStats?.total ?? g.items.length;
+                const completedCount = sourceStats?.completed ?? g.completedCount;
+                const pct = sourceStats?.percentage ?? (totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0);
+                return {
+                    ...g,
+                    stats: {
+                        remainingDuration: g.remainingDuration,
+                        completed: completedCount,
+                        percentage: pct
+                    }
+                };
+            })
+            .filter(g => previewSelectedSubjects.length === 0 || previewSelectedSubjects.includes(g.subjectName));
+
+        const sorted = previewSortMode === 'playlist_order'
+            ? filtered
+            : sortMasterTopics(filtered, previewSortMode);
+
+        return { groupedPreviewRaw: raw, previewSubjects: subjects, groupedPreview: sorted };
+    }, [isOpen, step, generatedItems, topicMap, previewSelectedSubjects, previewSortMode]);
+
     if (!isOpen) return null;
 
     const toggleInclude = (id) => {
@@ -312,63 +376,6 @@ export default function MakePlaylistModal({
             return next;
         });
     };
-
-    // Group generated items sequentially for clean preview display (summing ONLY uncompleted videos left)
-    const groupedPreviewRaw = [];
-    generatedItems.forEach(item => {
-        const prog = getLectureProgress(item.courseId, item.lectureId);
-        const isDone = !!(prog && prog.completed);
-        const itemRemainingDur = isDone ? 0 : (item.duration || 0);
-        const subjectLabel = (
-            item.subjectName
-            || (typeof item.courseTitle === 'string' && item.courseTitle.includes(' — ')
-                ? item.courseTitle.split(' — ')[0]
-                : 'Subject')
-        ).trim();
-        const lastGroup = groupedPreviewRaw[groupedPreviewRaw.length - 1];
-        if (lastGroup && lastGroup.groupKey === item.groupKey) {
-            lastGroup.items.push({ ...item, isDone });
-            lastGroup.remainingDuration += itemRemainingDur;
-            if (!isDone) lastGroup.remainingCount += 1;
-            else lastGroup.completedCount += 1;
-        } else {
-            groupedPreviewRaw.push({
-                instanceKey: `${item.groupKey}_${groupedPreviewRaw.length}`,
-                groupKey: item.groupKey,
-                subjectName: subjectLabel,
-                teacherName: item.facultyName,
-                topicName: item.topicName || item.courseTitle,
-                title: item.courseTitle,
-                _originalIndex: groupedPreviewRaw.length,
-                remainingDuration: itemRemainingDur,
-                remainingCount: isDone ? 0 : 1,
-                completedCount: isDone ? 1 : 0,
-                items: [{ ...item, isDone }]
-            });
-        }
-    });
-
-    const previewSubjects = Array.from(new Set(groupedPreviewRaw.map(g => g.subjectName).filter(Boolean))).sort((a, b) => a.localeCompare(b));
-    const filteredPreviewGroups = groupedPreviewRaw
-        .map(g => {
-            const sourceStats = topicMap.get(g.groupKey)?.stats;
-            const totalCount = sourceStats?.total ?? g.items.length;
-            const completedCount = sourceStats?.completed ?? g.completedCount;
-            const pct = sourceStats?.percentage ?? (totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0);
-            return {
-                ...g,
-                stats: {
-                    remainingDuration: g.remainingDuration,
-                    completed: completedCount,
-                    percentage: pct
-                }
-            };
-        })
-        .filter(g => previewSelectedSubjects.length === 0 || previewSelectedSubjects.includes(g.subjectName));
-
-    const groupedPreview = previewSortMode === 'playlist_order'
-        ? filteredPreviewGroups
-        : sortMasterTopics(filteredPreviewGroups, previewSortMode);
 
     const existingActivePlaylist = loadMasterPlaylist();
 

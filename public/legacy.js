@@ -3010,13 +3010,23 @@ window.initCourseFlix = async function() {
             if (!isMasterPlaylistMode || !chapterListDiv) return;
             chapterListDiv.querySelectorAll('.chapter').forEach(chEl => {
                 let remaining = 0;
-                chEl.querySelectorAll('li').forEach(li => {
-                    const cb = li.querySelector('.lecture-checkbox');
-                    const isDone = cb && cb.classList.contains('completed');
-                    if (!isDone) {
-                        remaining += Number(li.dataset.duration) || 0;
+                if (chEl._lecturesRendered === false && chEl._lazyChapter && Array.isArray(chEl._lazyChapter.lectures)) {
+                    for (const lect of chEl._lazyChapter.lectures) {
+                        const actualCourseId = lect.overrideCourseId || currentCourse?.id;
+                        const p = actualCourseId ? getLectureProgress(actualCourseId, lect.id) : null;
+                        if (!p || !p.completed) {
+                            remaining += lect.duration || 0;
+                        }
                     }
-                });
+                } else {
+                    chEl.querySelectorAll('li').forEach(li => {
+                        const cb = li.querySelector('.lecture-checkbox');
+                        const isDone = cb && cb.classList.contains('completed');
+                        if (!isDone) {
+                            remaining += Number(li.dataset.duration) || 0;
+                        }
+                    });
+                }
                 const durEl = chEl.querySelector('.chapter-duration');
                 if (durEl) durEl.textContent = formatDuration(remaining);
             });
@@ -3617,12 +3627,40 @@ window.initCourseFlix = async function() {
                 return;
             }
 
-            // Build topic chapters (and annotate subjectName + originalIndex for sorting/filtering)
+            // Build O(1) lookup maps for fast hydration on large cross-subject playlists
+            const courseById = new Map((courses || []).map(c => [String(c.id), c]));
+            const lectureMapsByCourseId = new Map();
+            const getCourseLectureMaps = (courseObj) => {
+                const cid = String(courseObj.id);
+                let cached = lectureMapsByCourseId.get(cid);
+                if (cached) return cached;
+                const byId = new Map();
+                if (Array.isArray(courseObj.lectures)) {
+                    for (const l of courseObj.lectures) {
+                        if (l && l.id !== undefined) byId.set(String(l.id), l);
+                    }
+                }
+                if (Array.isArray(courseObj.chapters)) {
+                    for (const chapter of courseObj.chapters) {
+                        if (Array.isArray(chapter?.lectures)) {
+                            for (const l of chapter.lectures) {
+                                if (l && l.id !== undefined && !byId.has(String(l.id))) {
+                                    byId.set(String(l.id), l);
+                                }
+                            }
+                        }
+                    }
+                }
+                cached = { byId };
+                lectureMapsByCourseId.set(cid, cached);
+                return cached;
+            };
+
             const chaptersToDisplay = [];
-            masterPlaylist.forEach(item => {
+            for (const item of masterPlaylist) {
                 const groupKey = item.groupKey || item.courseTitle || 'Topic';
                 let ch = chaptersToDisplay[chaptersToDisplay.length - 1];
-                const originalCourse = courses.find(c => String(c.id) === String(item.courseId));
+                const originalCourse = courseById.get(String(item.courseId));
                 const subjectName = (
                     item.subjectName
                     || (typeof item.courseTitle === 'string' && item.courseTitle.includes(' — ')
@@ -3640,31 +3678,25 @@ window.initCourseFlix = async function() {
                     chaptersToDisplay.push(ch);
                 }
                 if (originalCourse) {
-                    let fullLecture;
-                    if (originalCourse.lectures) {
-                        fullLecture = originalCourse.lectures.find(l => String(l.id) === String(item.lectureId));
-                        if (!fullLecture && typeof item.lectureId === 'number') {
+                    const { byId } = getCourseLectureMaps(originalCourse);
+                    let fullLecture = byId.get(String(item.lectureId));
+                    if (!fullLecture && typeof item.lectureId === 'number') {
+                        if (Array.isArray(originalCourse.lectures) && originalCourse.lectures[item.lectureId]) {
                             fullLecture = originalCourse.lectures[item.lectureId];
-                        }
-                    }
-                    if (!fullLecture && originalCourse.chapters) {
-                        for (const chapter of originalCourse.chapters) {
-                            if (chapter.lectures) {
-                                fullLecture = chapter.lectures.find(l => String(l.id) === String(item.lectureId));
-                                if (!fullLecture && typeof item.lectureId === 'number') {
+                        } else if (Array.isArray(originalCourse.chapters)) {
+                            for (const chapter of originalCourse.chapters) {
+                                if (chapter?.lectures?.[item.lectureId]) {
                                     fullLecture = chapter.lectures[item.lectureId];
+                                    break;
                                 }
-                                if (fullLecture) break;
                             }
                         }
                     }
                     if (fullLecture) {
-                        const copy = { ...fullLecture };
-                        copy.overrideCourseId = item.courseId;
-                        ch.lectures.push(copy);
+                        ch.lectures.push({ ...fullLecture, overrideCourseId: item.courseId });
                     }
                 }
-            });
+            }
 
             masterPlaylistBaseChapters = chaptersToDisplay;
             isGoalsMode = true;
@@ -3749,14 +3781,16 @@ window.initCourseFlix = async function() {
 
             const chaptersToRender = getFilteredSortedMasterPlaylistChapters();
             renderChapterList(chaptersToRender, activeLectureId?.toString(), {
-                collapsedByDefault: !preserveOpen,
-                remainingDurationOnly: true
+                collapsedByDefault: true,
+                remainingDurationOnly: true,
+                openGroupKeys: preserveOpen ? openGroupKeys : null
             });
 
             if (preserveOpen) {
                 chapterListDiv.querySelectorAll('.chapter').forEach(chEl => {
                     const key = chEl.dataset.groupKey || chEl.dataset.chapterName;
                     if (key && openGroupKeys.has(key)) {
+                        ensureChapterLecturesRendered(chEl);
                         chEl.classList.add('open');
                     } else {
                         chEl.classList.remove('open');
@@ -3796,31 +3830,69 @@ window.initCourseFlix = async function() {
         window.renderMasterTopicPlayer = renderMasterTopicPlayer;
         window.renderMasterPlaylistPlayer = renderMasterPlaylistPlayer;
 
+        function ensureChapterLecturesRendered(chapterDiv) {
+            if (!chapterDiv || chapterDiv._lecturesRendered !== false || !chapterDiv._lazyChapter) return;
+            const lectureList = chapterDiv.querySelector('ul.lecture-list');
+            if (!lectureList) return;
+            const frag = document.createDocumentFragment();
+            for (const lecture of chapterDiv._lazyChapter.lectures || []) {
+                const actualCourseId = lecture.overrideCourseId || currentCourse?.id;
+                const progress = getLectureProgress(actualCourseId, lecture.id);
+                const lectureLi = document.createElement('li');
+                lectureLi.dataset.lectureId = lecture.id;
+                lectureLi.dataset.duration = String(lecture.duration || 0);
+                if (lecture.overrideCourseId) lectureLi.dataset.courseId = lecture.overrideCourseId;
+
+                const lectDisplayName = lecture.displayName || lecture.title || `Lecture ${lecture.id}`;
+                lectureLi.innerHTML = `
+                    <div class="lecture-checkbox ${progress.completed ? 'completed' : ''}"><i class="fas fa-check"></i></div>
+                    <div class="lecture-title ${progress.completed ? 'completed' : ''}" title="${lectDisplayName} (Double-click to rename)">${lectDisplayName}</div>
+                    <span class="lecture-duration">${formatTime(lecture.duration)}</span>
+                    <button class="status-btn ${progress.status || ''}" data-lecture-name="${lectDisplayName}" data-duration="${lecture.duration}">
+                        ${progress.status ? progress.status.toUpperCase() : 'STATUS'}
+                    </button>
+                    ${(currentCourse && currentCourse.isCustomCourse) ? `<button class="delete-custom-lecture-btn" data-lecture-id="${lecture.id}" title="Delete Lecture" style="background:none; border:none; color:var(--text-secondary); cursor:pointer; margin-left:6px;"><i class="fas fa-trash"></i></button>` : ''}`;
+                frag.appendChild(lectureLi);
+            }
+            lectureList.appendChild(frag);
+            chapterDiv._lecturesRendered = true;
+        }
+
         function renderChapterList(chaptersToDisplay, lectureIdToPlay = null, options = {}) {
              const collapsedByDefault = !!(options && options.collapsedByDefault);
              const remainingDurationOnly = !!(options && options.remainingDurationOnly);
+             const openGroupKeys = options?.openGroupKeys || null;
              chapterListDiv.innerHTML = '';
              if (!chaptersToDisplay || chaptersToDisplay.length === 0 || (chaptersToDisplay.length === 1 && chaptersToDisplay[0].lectures.length === 0)) {
                  chapterListDiv.innerHTML = `<p id="no-content-message">No lectures found for this course or filter.</p>`;
                  return;
              }
-            
-             chaptersToDisplay.forEach((chapter) => {
+
+             const frag = document.createDocumentFragment();
+             let matchedTargetChapter = false;
+
+             chaptersToDisplay.forEach((chapter, idx) => {
                  const chapterDiv = document.createElement('div');
                  chapterDiv.className = collapsedByDefault ? 'chapter' : 'chapter open';
                  chapterDiv.dataset.chapterName = chapter.name;
                  if (chapter._groupKey) chapterDiv.dataset.groupKey = chapter._groupKey;
                  chapterDiv.draggable = !isGoalsMode;
 
-                 const chapterDuration = chapter.lectures.reduce((sum, lect) => {
+                 let chapterDuration = 0;
+                 let hasTargetLecture = false;
+                 for (const lect of chapter.lectures || []) {
                      const dur = lect.duration || 0;
+                     if (lectureIdToPlay && String(lect.id) === String(lectureIdToPlay)) {
+                         hasTargetLecture = true;
+                     }
                      if (remainingDurationOnly) {
                          const actualCourseId = lect.overrideCourseId || currentCourse?.id;
                          const p = actualCourseId ? getLectureProgress(actualCourseId, lect.id) : null;
-                         if (p && p.completed) return sum;
+                         if (p && p.completed) continue;
                      }
-                     return sum + dur;
-                 }, 0);
+                     chapterDuration += dur;
+                 }
+                 if (hasTargetLecture) matchedTargetChapter = true;
 
                  // Show only the deepest path part to save space
                  const chapterName = chapter.name || chapter.title || 'Lectures';
@@ -3835,30 +3907,25 @@ window.initCourseFlix = async function() {
 
                  const lectureList = document.createElement('ul');
                  lectureList.className = 'lecture-list';
-
-                 for (const lecture of chapter.lectures) {
-                     const actualCourseId = lecture.overrideCourseId || currentCourse.id;
-                     const progress = getLectureProgress(actualCourseId, lecture.id);
-                     const lectureLi = document.createElement('li');
-                     lectureLi.dataset.lectureId = lecture.id;
-                     lectureLi.dataset.duration = String(lecture.duration || 0);
-                     if (lecture.overrideCourseId) lectureLi.dataset.courseId = lecture.overrideCourseId;
-
-                     const lectDisplayName = lecture.displayName || lecture.title || `Lecture ${lecture.id}`;
-                     
-                     lectureLi.innerHTML = `
-                         <div class="lecture-checkbox ${progress.completed ? 'completed' : ''}"><i class="fas fa-check"></i></div>
-                         <div class="lecture-title ${progress.completed ? 'completed' : ''}" title="${lectDisplayName} (Double-click to rename)">${lectDisplayName}</div>
-                         <span class="lecture-duration">${formatTime(lecture.duration)}</span>
-                         <button class="status-btn ${progress.status || ''}" data-lecture-name="${lectDisplayName}" data-duration="${lecture.duration}">
-                             ${progress.status ? progress.status.toUpperCase() : 'STATUS'}
-                         </button>
-                         ${(currentCourse && currentCourse.isCustomCourse) ? `<button class="delete-custom-lecture-btn" data-lecture-id="${lecture.id}" title="Delete Lecture" style="background:none; border:none; color:var(--text-secondary); cursor:pointer; margin-left:6px;"><i class="fas fa-trash"></i></button>` : ''}`;
-                     lectureList.appendChild(lectureLi);
-                 }
                  chapterDiv.appendChild(lectureList);
-            chapterListDiv.appendChild(chapterDiv);
+
+                 chapterDiv._lazyChapter = chapter;
+                 chapterDiv._lecturesRendered = false;
+
+                 const isOpenOnRender = !collapsedByDefault || (openGroupKeys && openGroupKeys.has(chapter._groupKey || chapter.name));
+                 const shouldEagerRender = isOpenOnRender || hasTargetLecture || (!lectureIdToPlay && idx === 0);
+                 if (shouldEagerRender) {
+                     ensureChapterLecturesRendered(chapterDiv);
+                 }
+
+                 frag.appendChild(chapterDiv);
              });
+
+             if (collapsedByDefault && !matchedTargetChapter && frag.firstElementChild) {
+                 ensureChapterLecturesRendered(frag.firstElementChild);
+             }
+
+             chapterListDiv.appendChild(frag);
         }
         window.renderChapterList = renderChapterList;
 
@@ -3877,6 +3944,7 @@ window.initCourseFlix = async function() {
             let nextChapter = chapter.nextElementSibling;
             while (nextChapter) {
                 if (nextChapter.classList.contains('chapter')) {
+                    ensureChapterLecturesRendered(nextChapter);
                     const firstLi = nextChapter.querySelector('li');
                     if (firstLi) return firstLi;
                 }
@@ -3894,6 +3962,7 @@ window.initCourseFlix = async function() {
             let prevChapter = chapter.previousElementSibling;
             while (prevChapter) {
                 if (prevChapter.classList.contains('chapter')) {
+                    ensureChapterLecturesRendered(prevChapter);
                     const allLi = prevChapter.querySelectorAll('li');
                     if (allLi.length > 0) return allLi[allLi.length - 1];
                 }
@@ -3973,11 +4042,11 @@ window.initCourseFlix = async function() {
             autoplayTriggered = false;
             hideAutoplayOverlay(); // Clear any pending autoplay
 
-            if (currentLectureLi && currentCourse) { // Save last played info before switching
+            if (currentLectureLi && currentCourse) { // Save last played info without blocking playback start
                 const lastLectureId = currentLectureLi.dataset.lectureId;
                 if (lastLectureId !== liElement.dataset.lectureId) {
                     currentCourse.lastPlayedLecture = { lectureId: lastLectureId, currentTime: videoPlayer.currentTime };
-                    await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = resolve);
+                    try { getStore(STORE_NAME, 'readwrite').put(currentCourse); } catch (e) {}
                 }
             }
             if (currentLectureLi) currentLectureLi.classList.remove('active');
@@ -3989,16 +4058,16 @@ window.initCourseFlix = async function() {
             window.currentCourse = currentCourse;
             
             const courseIdOverride = liElement.dataset.courseId;
-            if (courseIdOverride && (!currentCourse || parseInt(courseIdOverride) !== currentCourse.id)) {
-                currentCourse = courses.find(c => c.id === parseInt(courseIdOverride));
+            if (courseIdOverride && (!currentCourse || String(courseIdOverride) !== String(currentCourse.id))) {
+                currentCourse = courses.find(c => String(c.id) === String(courseIdOverride)) || currentCourse;
             }
             
-            let lecture = currentCourse.lectures.find(l => l.id === lectureId);
+            let lecture = currentCourse?.lectures?.find(l => String(l.id) === String(lectureId));
             if (!lecture) return;
 
-            // Save current lecture as last played immediately
+            // Save current lecture as last played asynchronously
             currentCourse.lastPlayedLecture = { lectureId: lectureId, currentTime: startTime || 0 };
-            new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = resolve);
+            try { getStore(STORE_NAME, 'readwrite').put(currentCourse); } catch (e) {}
 
             updateMediaViewerToggleButton();
 
@@ -5379,6 +5448,7 @@ window.initCourseFlix = async function() {
             const chapterTitle = e.target.closest('.chapter-title');
 
             if(chapterTitle && !e.target.closest('.chapter-drag-handle') && (isMasterPlaylistMode || !e.target.classList.contains('chapter-title-text'))) { 
+                ensureChapterLecturesRendered(chapterTitle.parentElement);
                 chapterTitle.parentElement.classList.toggle('open'); 
                 return; 
             }
