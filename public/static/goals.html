@@ -592,12 +592,17 @@ window.addEventListener('DOMContentLoaded', () => {
             });
         }
 
+        let goalsServerAvailable = (typeof window !== 'undefined' && window.parent && window.parent.__courseflixServerAvailable === false) ? false : null;
+
         function pushGoalsStateToServer(updates) {
+            if (goalsServerAvailable === false) return;
             try {
                 fetch('/api/state', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify(updates)
+                }).then(res => {
+                    if (res && res.status === 404) goalsServerAvailable = false;
                 }).catch(() => {});
             } catch (e) {}
         }
@@ -717,39 +722,49 @@ window.addEventListener('DOMContentLoaded', () => {
             }
 
             // Fetch from Tailscale server if local courses are empty, and always merge server progress
-            try {
-                if (!allCourses || allCourses.length === 0) {
-                    const cRes = await fetch('/api/courses');
-                    if (cRes.ok) {
-                        const cData = await cRes.json();
-                        if (cData && Array.isArray(cData.courses) && cData.courses.length > 0) {
-                            allCourses = cData.courses;
+            if (goalsServerAvailable !== false) {
+                try {
+                    if (!allCourses || allCourses.length === 0) {
+                        const cRes = await fetch('/api/courses');
+                        if (cRes.status === 404) {
+                            goalsServerAvailable = false;
+                        } else if (cRes.ok) {
+                            goalsServerAvailable = true;
+                            const cData = await cRes.json();
+                            if (cData && Array.isArray(cData.courses) && cData.courses.length > 0) {
+                                allCourses = cData.courses;
+                            }
                         }
                     }
-                }
-            } catch (e) {}
+                } catch (e) {}
+            }
 
             courses = allCourses || [];
             courseProgress = {};
             (allProgress || []).forEach(p => { if (p && p.id) courseProgress[p.id] = p; });
 
-            try {
-                const pRes = await fetch('/api/progress');
-                if (pRes.ok) {
-                    const srvProg = await pRes.json();
-                    if (srvProg && typeof srvProg === 'object') {
-                        for (const [pid, srvItem] of Object.entries(srvProg)) {
-                            if (!srvItem || !pid) continue;
-                            const localItem = courseProgress[pid];
-                            const srvTs = srvItem.lastUpdated || (srvItem.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
-                            const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
-                            if (!localItem || srvTs > localTs) {
-                                courseProgress[pid] = { ...(localItem || {}), ...srvItem, id: pid };
+            if (goalsServerAvailable !== false) {
+                try {
+                    const pRes = await fetch('/api/progress');
+                    if (pRes.status === 404) {
+                        goalsServerAvailable = false;
+                    } else if (pRes.ok) {
+                        goalsServerAvailable = true;
+                        const srvProg = await pRes.json();
+                        if (srvProg && typeof srvProg === 'object') {
+                            for (const [pid, srvItem] of Object.entries(srvProg)) {
+                                if (!srvItem || !pid) continue;
+                                const localItem = courseProgress[pid];
+                                const srvTs = srvItem.lastUpdated || (srvItem.lastStudiedAt ? Date.parse(srvItem.lastStudiedAt) : 0) || 0;
+                                const localTs = localItem?.lastUpdated || (localItem?.lastStudiedAt ? Date.parse(localItem.lastStudiedAt) : 0) || 0;
+                                if (!localItem || srvTs > localTs) {
+                                    courseProgress[pid] = { ...(localItem || {}), ...srvItem, id: pid };
+                                }
                             }
                         }
                     }
-                }
-            } catch (e) {}
+                } catch (e) {}
+            }
             
             groupedSubjects = {};
 
@@ -2053,6 +2068,7 @@ window.addEventListener('DOMContentLoaded', () => {
                 
                 // Add event listeners for dynamic course updates
                 window.addEventListener('message', async (e) => {
+                    if (!e || !e.data || (e.data.action !== 'refreshCourses' && e.data.action !== 'coursesUpdated')) return;
                     await loadData();
                     renderSubjectsList();
                 });
@@ -2074,9 +2090,12 @@ window.addEventListener('DOMContentLoaded', () => {
                 }, 400);
 
                 // Sync goals & speed with Tailscale server (/api/state)
+                if (goalsServerAvailable !== false) {
                 try {
                     const sRes = await fetch('/api/state');
-                    if (sRes.ok) {
+                    if (sRes.status === 404) {
+                        goalsServerAvailable = false;
+                    } else if (sRes.ok) {
                         const srvState = await sRes.json();
                         if (srvState && typeof srvState === 'object') {
                             const localPlaylist = localStorage.getItem('courseflix_goals_playlist');
@@ -2099,6 +2118,7 @@ window.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                 } catch (e) {}
+                }
 
                 const saved = localStorage.getItem('courseflix_goals_playlist');
                 if (saved) {

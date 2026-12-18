@@ -45,12 +45,13 @@ export default function MasterPlayerTopicSidebar() {
     }, []);
 
     const resolvedTopics = useMemo(() => {
+        if (playerState?.mode !== 'topic') return [];
         const liveCourses = (courses && courses.length > 0)
             ? courses
             : (typeof window !== 'undefined' && Array.isArray(window.courses) ? window.courses : []);
         return resolveMasterSubjectTopics(savedTopics, liveCourses);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [savedTopics, courses, progressTick]);
+    }, [playerState?.mode, savedTopics, courses, progressTick]);
 
     // Group resolved topics by Subject Name preserving order
     const subjectGroups = useMemo(() => {

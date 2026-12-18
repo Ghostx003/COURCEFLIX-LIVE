@@ -24,6 +24,7 @@ const SHARED_KEYS = [
 ];
 
 export async function pushAppStateKeys(keys = SHARED_KEYS) {
+    if (typeof window !== 'undefined' && window.__courseflixServerAvailable === false) return;
     try {
         const payload = {};
         let hasAny = false;
@@ -35,19 +36,27 @@ export async function pushAppStateKeys(keys = SHARED_KEYS) {
             }
         }
         if (!hasAny) return;
-        await fetch('/api/state', {
+        const res = await fetch('/api/state', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
+        if (res && res.status === 404 && typeof window !== 'undefined') {
+            window.__courseflixServerAvailable = false;
+        }
     } catch (e) {
         // Optional when offline
     }
 }
 
 export async function syncSharedAppState() {
+    if (typeof window !== 'undefined' && window.__courseflixServerAvailable === false) return;
     try {
         const res = await fetch('/api/state');
+        if (res.status === 404) {
+            if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
+            return;
+        }
         if (!res.ok) return;
         const srvState = await res.json();
         if (!srvState || typeof srvState !== 'object') return;

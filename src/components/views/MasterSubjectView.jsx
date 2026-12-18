@@ -65,22 +65,27 @@ export default function MasterSubjectView() {
         };
     }, []);
 
+    const isViewActive = currentView === 'master-subject-view';
+
     const liveCourses = useMemo(() => {
+        if (!isViewActive && !isSelectorOpen && !isPlaylistModalOpen) return [];
         if (courses && courses.length > 0) return courses;
         if (typeof window !== 'undefined' && Array.isArray(window.courses)) return window.courses;
         return [];
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [courses, progressTick]);
+    }, [isViewActive, isSelectorOpen, isPlaylistModalOpen, courses, progressTick]);
 
     const catalog = useMemo(() => {
+        if (!isSelectorOpen) return [];
         return buildSubjectCatalog(liveCourses);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [liveCourses, progressTick]);
+    }, [isSelectorOpen, liveCourses, progressTick]);
 
     const resolvedTopics = useMemo(() => {
+        if (!isViewActive && !isPlaylistModalOpen) return [];
         return resolveMasterSubjectTopics(savedTopics, liveCourses);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [savedTopics, liveCourses, progressTick]);
+    }, [isViewActive, isPlaylistModalOpen, savedTopics, liveCourses, progressTick]);
 
     const availableSubjectsInMaster = useMemo(() => {
         const set = new Set();

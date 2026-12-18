@@ -1474,113 +1474,130 @@ window.initCourseFlix = async function() {
         async function loadCoursesFromDB() {
             const t0 = performance.now();
             let storedCourses = [];
+            let usedCourseService = false;
             if (typeof window !== 'undefined' && window.courseService && typeof window.courseService.getCourses === 'function') {
                 storedCourses = await window.courseService.getCourses();
+                usedCourseService = true;
             } else {
                 await ensureDB();
                 storedCourses = await new Promise(resolve => getStore(STORE_NAME, 'readonly').getAll().onsuccess = e => resolve(e.target.result || []));
             }
 
-            // Sync with Tailscale media server catalog
-            try {
-                const srvRes = await fetch('/api/courses');
-                if (srvRes.ok) {
-                    const srvData = await srvRes.json();
-                    if (srvData && Array.isArray(srvData.courses) && srvData.courses.length > 0) {
-                        const localMap = new Map((storedCourses || []).map(c => [String(c.id), c]));
-                        let addedToLocal = 0;
-                        await ensureDB();
-                        for (const srvCourse of srvData.courses) {
-                            const existing = localMap.get(String(srvCourse.id)) || storedCourses.find(c => c.title === srvCourse.title);
-                            if (!existing) {
-                                srvCourse.isLinked = true;
-                                srvCourse.isServerBacked = true;
-                                await new Promise(r => getStore(STORE_NAME, 'readwrite').put(srvCourse).onsuccess = r);
-                                storedCourses.push(srvCourse);
-                                addedToLocal++;
-                            } else {
-                                // Update/carry forward ratings, thumbnails, subCourseData, isSplitView
-                                let updated = false;
-                                if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
-                                    existing.thumbnail = srvCourse.thumbnail;
-                                    updated = true;
-                                }
-                                if (srvCourse.thumbnailFilename) {
-                                    existing.thumbnailFilename = srvCourse.thumbnailFilename;
-                                }
-                                if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
-                                    existing.rating = srvCourse.rating;
-                                    updated = true;
-                                }
-                                if (srvCourse.isSplitView !== undefined && existing.isSplitView !== srvCourse.isSplitView) {
-                                    existing.isSplitView = srvCourse.isSplitView;
-                                    updated = true;
-                                }
-                                if (srvCourse.isIgnored !== undefined && existing.isIgnored !== srvCourse.isIgnored) {
-                                    existing.isIgnored = srvCourse.isIgnored;
-                                    delete existing.stats;
-                                    delete existing.subCourseStats;
-                                    updated = true;
-                                }
-                                if (srvCourse.subCourseData && Object.keys(srvCourse.subCourseData).length > 0) {
-                                    existing.subCourseData = { ...(existing.subCourseData || {}), ...srvCourse.subCourseData };
-                                    delete existing.stats;
-                                    delete existing.subCourseStats;
-                                    updated = true;
-                                }
-                                if (srvCourse.diskPath && !existing.diskPath) {
-                                    existing.diskPath = srvCourse.diskPath;
-                                    updated = true;
-                                }
-                                existing.isLinked = true;
-                                existing.isServerBacked = true;
-                                if (updated) {
-                                    await new Promise(r => getStore(STORE_NAME, 'readwrite').put(existing).onsuccess = r);
+            // Sync with Tailscale media server catalog (skip if courseService already did it or server returned 404)
+            if (!usedCourseService && window.__courseflixServerAvailable !== false) {
+                try {
+                    const srvRes = await fetch('/api/courses');
+                    if (srvRes.status === 404) {
+                        window.__courseflixServerAvailable = false;
+                    } else if (srvRes.ok) {
+                        window.__courseflixServerAvailable = true;
+                        const srvData = await srvRes.json();
+                        if (srvData && Array.isArray(srvData.courses) && srvData.courses.length > 0) {
+                            const localMap = new Map((storedCourses || []).map(c => [String(c.id), c]));
+                            let addedToLocal = 0;
+                            await ensureDB();
+                            for (const srvCourse of srvData.courses) {
+                                const existing = localMap.get(String(srvCourse.id)) || storedCourses.find(c => c.title === srvCourse.title);
+                                if (!existing) {
+                                    srvCourse.isLinked = true;
+                                    srvCourse.isServerBacked = true;
+                                    await new Promise(r => getStore(STORE_NAME, 'readwrite').put(srvCourse).onsuccess = r);
+                                    storedCourses.push(srvCourse);
+                                    addedToLocal++;
+                                } else {
+                                    // Update/carry forward ratings, thumbnails, subCourseData, isSplitView
+                                    let updated = false;
+                                    if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
+                                        existing.thumbnail = srvCourse.thumbnail;
+                                        updated = true;
+                                    }
+                                    if (srvCourse.thumbnailFilename) {
+                                        existing.thumbnailFilename = srvCourse.thumbnailFilename;
+                                    }
+                                    if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
+                                        existing.rating = srvCourse.rating;
+                                        updated = true;
+                                    }
+                                    if (srvCourse.isSplitView !== undefined && existing.isSplitView !== srvCourse.isSplitView) {
+                                        existing.isSplitView = srvCourse.isSplitView;
+                                        updated = true;
+                                    }
+                                    if (srvCourse.isIgnored !== undefined && existing.isIgnored !== srvCourse.isIgnored) {
+                                        existing.isIgnored = srvCourse.isIgnored;
+                                        delete existing.stats;
+                                        delete existing.subCourseStats;
+                                        updated = true;
+                                    }
+                                    if (srvCourse.subCourseData && Object.keys(srvCourse.subCourseData).length > 0) {
+                                        existing.subCourseData = { ...(existing.subCourseData || {}), ...srvCourse.subCourseData };
+                                        delete existing.stats;
+                                        delete existing.subCourseStats;
+                                        updated = true;
+                                    }
+                                    if (srvCourse.diskPath && !existing.diskPath) {
+                                        existing.diskPath = srvCourse.diskPath;
+                                        updated = true;
+                                    }
+                                    existing.isLinked = true;
+                                    existing.isServerBacked = true;
+                                    if (updated) {
+                                        await new Promise(r => getStore(STORE_NAME, 'readwrite').put(existing).onsuccess = r);
+                                    }
                                 }
                             }
-                        }
-                        if (addedToLocal > 0) {
-                            console.log(`[CourseFlix] Synced ${addedToLocal} courses from Tailscale media server.`);
+                            if (addedToLocal > 0) {
+                                console.log(`[CourseFlix] Synced ${addedToLocal} courses from Tailscale media server.`);
+                            }
                         }
                     }
+                } catch (err) {
+                    console.warn("[CourseFlix] Server course sync skipped:", err.message);
                 }
-            } catch (err) {
-                console.warn("[CourseFlix] Server course sync skipped:", err.message);
             }
 
-            // Sync progress and history from server
-            try {
-                const progRes = await fetch('/api/progress');
-                if (progRes.ok) {
-                    const srvProgress = await progRes.json();
-                    if (srvProgress && typeof srvProgress === 'object') {
-                        await ensureDB();
-                        const pStore = getStore(PROGRESS_STORE, 'readwrite');
-                        for (const [key, progItem] of Object.entries(srvProgress)) {
-                            if (progItem && progItem.id) {
-                                pStore.put(progItem);
-                                courseProgress[progItem.id] = progItem;
+            // Sync progress and history from server only when server is available
+            if (window.__courseflixServerAvailable !== false) {
+                if (!window.progressService) {
+                    try {
+                        const progRes = await fetch('/api/progress');
+                        if (progRes.status === 404) {
+                            window.__courseflixServerAvailable = false;
+                        } else if (progRes.ok) {
+                            const srvProgress = await progRes.json();
+                            if (srvProgress && typeof srvProgress === 'object') {
+                                await ensureDB();
+                                const pStore = getStore(PROGRESS_STORE, 'readwrite');
+                                for (const [key, progItem] of Object.entries(srvProgress)) {
+                                    if (progItem && progItem.id) {
+                                        pStore.put(progItem);
+                                        courseProgress[progItem.id] = progItem;
+                                    }
+                                }
                             }
                         }
-                    }
+                    } catch(e) {}
                 }
-            } catch(e) {}
 
-            try {
-                const histRes = await fetch('/api/history');
-                if (histRes.ok) {
-                    const srvHistory = await histRes.json();
-                    if (Array.isArray(srvHistory) && srvHistory.length > 0) {
-                        await ensureDB();
-                        const hStore = getStore(HISTORY_STORE, 'readwrite');
-                        for (const hItem of srvHistory) {
-                            if (hItem && hItem.id) {
-                                hStore.put(hItem);
+                if (window.__courseflixServerAvailable !== false) {
+                    try {
+                        const histRes = await fetch('/api/history');
+                        if (histRes.status === 404) {
+                            window.__courseflixServerAvailable = false;
+                        } else if (histRes.ok) {
+                            const srvHistory = await histRes.json();
+                            if (Array.isArray(srvHistory) && srvHistory.length > 0) {
+                                await ensureDB();
+                                const hStore = getStore(HISTORY_STORE, 'readwrite');
+                                for (const hItem of srvHistory) {
+                                    if (hItem && hItem.id) {
+                                        hStore.put(hItem);
+                                    }
+                                }
                             }
                         }
-                    }
+                    } catch(e) {}
                 }
-            } catch(e) {}
+            }
 
             if (storedCourses && storedCourses.length > 0) {
                 storedCourses.forEach(course => {
@@ -1588,9 +1605,10 @@ window.initCourseFlix = async function() {
                 });
             }
 
-            // Background sync existing courses with server
-            if (storedCourses && storedCourses.length > 0) {
+            // Background sync existing courses with server only when server is available and courseService didn't already sync
+            if (!usedCourseService && window.__courseflixServerAvailable !== false && storedCourses && storedCourses.length > 0) {
                 setTimeout(() => {
+                    if (window.__courseflixServerAvailable === false) return;
                     try {
                         const payload = storedCourses.map(c => {
                             const clone = { ...c };
@@ -4406,7 +4424,9 @@ window.initCourseFlix = async function() {
             if (event.data) {
                 if (event.data.action === 'switchView') {
                     if (event.data.viewId === 'progress-view' && event.data.hash) {
-                        document.getElementById('progress-iframe').src = 'static/progress.html' + event.data.hash;
+                        const pf = document.getElementById('progress-iframe');
+                        if (pf) pf.src = 'static/progress.html' + event.data.hash;
+                        else window.__pendingProgressHash = event.data.hash;
                     }
                     switchView(event.data.viewId);
                 } else if (event.data.action === 'playLecture') {
@@ -5349,7 +5369,9 @@ window.initCourseFlix = async function() {
                 return;
             }
             if (targetView === 'progress-doubts') {
-                document.getElementById('progress-iframe').src = 'static/progress.html#doubt-dashboard';
+                const pf = document.getElementById('progress-iframe');
+                if (pf) pf.src = 'static/progress.html#doubt-dashboard';
+                else window.__pendingProgressHash = '#doubt-dashboard';
                 switchView('progress-view');
                 return;
             } else if (targetView === 'subcourse-view') {
@@ -11079,8 +11101,12 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 if (!facultyName || facultyName === 'Unknown' || facultyName === 'N/A Faculty') return;
                 
                 let finalName = facultyName;
+                const visitedAliases = new Set([finalName]);
                 while (aliases[finalName]) {
-                    finalName = aliases[finalName];
+                    const nextName = aliases[finalName];
+                    if (!nextName || visitedAliases.has(nextName)) break;
+                    visitedAliases.add(nextName);
+                    finalName = nextName;
                 }
 
                 let data = facultyMap.get(finalName);
@@ -11558,8 +11584,12 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
             const aliases = JSON.parse(localStorage.getItem('courseflix_faculty_aliases')) || {};
             const resolveAlias = (name) => {
                 let current = name;
+                const visited = new Set([current]);
                 while (aliases[current]) {
-                    current = aliases[current];
+                    const next = aliases[current];
+                    if (!next || visited.has(next)) break;
+                    visited.add(next);
+                    current = next;
                 }
                 return current;
             };
@@ -12093,8 +12123,12 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 const processCourseForFaculty = (facultyName, courseTotalLectures, courseTotalDuration) => {
                     if (!isValidIndividualFaculty(facultyName)) return;
                     let finalName = facultyName;
+                    const visitedAliases = new Set([finalName]);
                     while (aliases[finalName]) {
-                        finalName = aliases[finalName];
+                        const nextName = aliases[finalName];
+                        if (!nextName || visitedAliases.has(nextName)) break;
+                        visitedAliases.add(nextName);
+                        finalName = nextName;
                     }
                     if (!isValidIndividualFaculty(finalName)) return;
 

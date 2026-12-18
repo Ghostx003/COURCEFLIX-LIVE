@@ -17,8 +17,12 @@ export function renderFacultyView() {
         if (!facultyName || facultyName === 'Unknown' || facultyName === 'N/A Faculty') return;
         
         let finalName = facultyName;
+        const visitedAliases = new Set([finalName]);
         while (aliases[finalName]) {
-            finalName = aliases[finalName];
+            const nextName = aliases[finalName];
+            if (!nextName || visitedAliases.has(nextName)) break;
+            visitedAliases.add(nextName);
+            finalName = nextName;
         }
 
         let data = facultyMap.get(finalName);
