@@ -29,6 +29,12 @@ export default function SubcourseView() {
     const courseId = params?.courseId;
     const basePath = params?.path || '';
 
+    useEffect(() => {
+        if (currentView === 'subcourse-view' && (courseId === 'master-playlist' || courseId === 'master-playlists')) {
+            navigate(courseId === 'master-playlist' && basePath ? `#master-playlist/${basePath}` : 'master-subject-view', { replace: true });
+        }
+    }, [currentView, courseId, basePath, navigate]);
+
     const [hideIgnored, setHideIgnored] = useState(() => {
         return typeof localStorage !== 'undefined'
             ? localStorage.getItem('courseflix_hide_ignored') === 'true'

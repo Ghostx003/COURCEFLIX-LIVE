@@ -11,7 +11,7 @@ const RouterContext = createContext(null);
  */
 export function parseLocation(hashString = '') {
     let cleanHash = hashString.startsWith('#') ? hashString.substring(1) : hashString;
-    cleanHash = decodeURIComponent(cleanHash).trim();
+    cleanHash = decodeURIComponent(cleanHash).trim().replace(/^\/+/, '');
 
     if (!cleanHash || cleanHash === 'home-view') {
         return { view: 'home-view', params: {} };
@@ -232,7 +232,8 @@ export function RouterProvider({ children }) {
             if (isInternalNavigating.current) return;
 
             const parsed = parseLocation(window.location.hash);
-            if (parsed.view !== currentView) {
+            const playlistChanged = parsed.params?.masterPlaylistId !== params?.masterPlaylistId;
+            if (parsed.view !== currentView || playlistChanged) {
                 setCurrentView(parsed.view);
                 setParams(parsed.params);
                 handleViewTransition(parsed.view, currentView, { pushState: false });
@@ -246,7 +247,7 @@ export function RouterProvider({ children }) {
             window.removeEventListener('hashchange', handleHashChange);
             window.removeEventListener('popstate', handleHashChange);
         };
-    }, [currentView]);
+    }, [currentView, params]);
 
     // Install the legacy switchView compatibility bridge
     useEffect(() => {

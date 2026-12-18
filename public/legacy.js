@@ -12040,7 +12040,7 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
             if (!window.indexedDB) { document.body.innerHTML = "<h1>Browser Not Supported</h1><p>Please use a browser that supports IndexedDB.</p>"; return; }
             
             // Synchronously activate target view immediately to eliminate dashboard flash globally
-            const initialHash = window.location.hash ? window.location.hash.substring(1) : '';
+            const initialHash = window.location.hash ? window.location.hash.substring(1).replace(/^\/+/, '') : '';
             const initialSavedState = sessionStorage.getItem('courseflixState');
             let initialTargetView = 'dashboard-view';
 
@@ -12250,7 +12250,7 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                     }
                 }
 
-                const decodedHash = decodeURIComponent(hash);
+                const decodedHash = decodeURIComponent(hash).replace(/^\/+/, '');
 
                 if (decodedHash === 'filter-results-view') {
                     window.location.hash = '#home-view';
@@ -12262,15 +12262,21 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 }
 
                 if (decodedHash.startsWith('master-playlist/')) {
-                    const playlistId = decodedHash.substring('master-playlist/'.length).trim();
+                    const playlistId = decodedHash.substring('master-playlist/'.length).replace(/\/+$/, '').trim();
                     if (playlistId) {
                         let savedPlaylists = [];
                         try {
                             savedPlaylists = JSON.parse(localStorage.getItem('courseflix_master_playlists') || '[]');
                         } catch (e) {}
-                        const matched = Array.isArray(savedPlaylists)
+                        let matched = Array.isArray(savedPlaylists)
                             ? savedPlaylists.find(p => String(p.id) === String(playlistId))
                             : null;
+                        if (!matched && Array.isArray(savedPlaylists)) {
+                            const prefixMatches = savedPlaylists.filter(p => String(p.id).startsWith(String(playlistId)));
+                            if (prefixMatches.length === 1) {
+                                matched = prefixMatches[0];
+                            }
+                        }
                         if (matched && Array.isArray(matched.items) && matched.items.length > 0) {
                             localStorage.setItem('courseflix_master_playlist', JSON.stringify(matched.items));
                             const first = matched.items[0];
@@ -12284,7 +12290,7 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                     }
                 }
 
-                if (decodedHash === 'master-playlists') {
+                if (decodedHash === 'master-playlists' || decodedHash === 'master-playlist') {
                     switchView('master-subject-view', false);
                     window.dispatchEvent(new CustomEvent('master-subject:open-playlists'));
                     return;
