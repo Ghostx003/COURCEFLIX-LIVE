@@ -13,13 +13,15 @@ import {
     MASTER_PLAYLIST_SORT_OPTIONS,
     saveMasterPlaylist,
     sortMasterTopics,
-    toggleSubjectFilter
+    toggleSubjectFilter,
+    updateMasterPlaylistEntry
 } from '../../services/masterSubjectService.js';
 import SubjectFilterChips from './SubjectFilterChips.jsx';
 
 export default function MakePlaylistModal({
     isOpen,
     topics = [],
+    editingPlaylist = null,
     onStartPlaylist,
     onViewAllPlaylists,
     onClose
@@ -57,27 +59,52 @@ export default function MakePlaylistModal({
     useEffect(() => {
         if (!isOpen) return;
         const sortedIds = sortMasterTopics(topics || [], 'default').map(t => t.id);
-        setOrderedTopicIds(sortedIds);
-        setIncludedIds(new Set(sortedIds));
-        setSelectedSubjects([]);
-        setSortMode('default');
+        const validIdSet = new Set(sortedIds);
 
-        // Smart default: use Uncompleted Only if any topic has uncompleted videos, otherwise All Videos
         const hasAnyUncompleted = (topics || []).some(
             t => (t.stats?.total || 0) > (t.stats?.completed || 0)
         );
-        setUncompletedOnly(hasAnyUncompleted);
+
+        if (editingPlaylist) {
+            const existingOrder = [];
+            const seenKeys = new Set();
+            (editingPlaylist.items || []).forEach(it => {
+                if (it.groupKey && validIdSet.has(it.groupKey) && !seenKeys.has(it.groupKey)) {
+                    seenKeys.add(it.groupKey);
+                    existingOrder.push(it.groupKey);
+                }
+            });
+            const mergedOrder = [...existingOrder, ...sortedIds.filter(id => !seenKeys.has(id))];
+            const hasCompletedItem = (editingPlaylist.items || []).some(
+                it => !!(getLectureProgress(it.courseId, it.lectureId)?.completed)
+            );
+            setOrderedTopicIds(mergedOrder);
+            setIncludedIds(seenKeys);
+            setUncompletedOnly(hasCompletedItem ? false : hasAnyUncompleted);
+            setPlaylistName(editingPlaylist.name || '');
+            setGeneratedEntry(editingPlaylist);
+            setGeneratedItems(Array.isArray(editingPlaylist.items) ? editingPlaylist.items : []);
+            setSortMode('playlist_order');
+        } else {
+            setOrderedTopicIds(sortedIds);
+            setIncludedIds(new Set(sortedIds));
+            setUncompletedOnly(hasAnyUncompleted);
+            setPlaylistName('');
+            setGeneratedEntry(null);
+            setGeneratedItems([]);
+            setSortMode('default');
+        }
+
+        setSelectedSubjects([]);
         setMaxPerTopic('');
-        setPlaylistName('');
         setStep('configure');
-        setGeneratedItems([]);
-        setGeneratedEntry(null);
         setExpandedGroups(new Set());
         setPreviewSelectedSubjects([]);
         setPreviewSortMode('default');
 
         setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
-    }, [isOpen, topics]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [isOpen, editingPlaylist?.id]);
 
     const handleSortModeChange = (nextMode) => {
         setSortMode(nextMode);
@@ -94,11 +121,11 @@ export default function MakePlaylistModal({
     }, [orderedTopicIds, selectedSubjects, topicMap]);
 
     const orderedIncludedTopics = useMemo(() => {
-        return orderedTopicIds
+        return visibleTopicIds
             .filter(id => includedIds.has(id))
             .map(id => topicMap.get(id))
             .filter(Boolean);
-    }, [orderedTopicIds, includedIds, topicMap]);
+    }, [visibleTopicIds, includedIds, topicMap]);
 
     const livePreviewItems = useMemo(() => {
         const cap = parseInt(maxPerTopic, 10);
@@ -141,13 +168,18 @@ export default function MakePlaylistModal({
         });
     };
 
-    const moveTopic = (index, direction) => {
-        const target = index + direction;
-        if (target < 0 || target >= orderedTopicIds.length) return;
+    const moveVisibleTopic = (visIndex, direction) => {
+        const targetVis = visIndex + direction;
+        if (targetVis < 0 || targetVis >= visibleTopicIds.length) return;
+        const srcId = visibleTopicIds[visIndex];
+        const tgtId = visibleTopicIds[targetVis];
         setOrderedTopicIds(prev => {
+            const srcIdx = prev.indexOf(srcId);
+            const tgtIdx = prev.indexOf(tgtId);
+            if (srcIdx === -1 || tgtIdx === -1) return prev;
             const next = [...prev];
-            const [item] = next.splice(index, 1);
-            next.splice(target, 0, item);
+            next[srcIdx] = tgtId;
+            next[tgtIdx] = srcId;
             return next;
         });
     };
@@ -178,12 +210,25 @@ export default function MakePlaylistModal({
         setDraggedId(null);
     };
 
+    const persistPlaylistDraft = (itemsToSave) => {
+        const targetId = generatedEntry?.id || editingPlaylist?.id;
+        if (targetId) {
+            const updated = updateMasterPlaylistEntry(targetId, {
+                name: playlistName,
+                items: itemsToSave
+            });
+            if (updated) return updated;
+        }
+        return createMasterPlaylistEntry({
+            name: playlistName,
+            items: itemsToSave
+        });
+    };
+
     const handleGeneratePlaylist = () => {
         if (livePreviewItems.length === 0) return;
-        const entry = createMasterPlaylistEntry({
-            name: playlistName,
-            items: livePreviewItems
-        });
+        const wasEditing = !!(generatedEntry?.id || editingPlaylist?.id);
+        const entry = persistPlaylistDraft(livePreviewItems);
         setGeneratedEntry(entry);
         setGeneratedItems(entry.items);
         setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
@@ -192,30 +237,52 @@ export default function MakePlaylistModal({
         setPreviewSelectedSubjects([]);
         setPreviewSortMode('default');
         setStep('preview');
-        showToast(`Playlist "${entry.name}" saved!`);
+        showToast(wasEditing ? `Playlist "${entry.name}" updated!` : `Playlist "${entry.name}" saved!`);
     };
 
     const handleStartNow = () => {
         let itemsToPlay = generatedItems;
-        let activePlaylistId = generatedEntry?.id || null;
+        let activePlaylistId = generatedEntry?.id || editingPlaylist?.id || null;
         if (step === 'configure') {
             if (livePreviewItems.length === 0) return;
-            const entry = createMasterPlaylistEntry({
-                name: playlistName,
-                items: livePreviewItems
-            });
+            const entry = persistPlaylistDraft(livePreviewItems);
             setGeneratedEntry(entry);
             setSavedPlaylistsCount(loadSavedMasterPlaylists().length);
             itemsToPlay = entry.items;
             activePlaylistId = entry.id;
         } else {
             if (!itemsToPlay || itemsToPlay.length === 0) return;
-            saveMasterPlaylist(itemsToPlay);
+            if (activePlaylistId && playlistName.trim() && playlistName.trim() !== generatedEntry?.name) {
+                updateMasterPlaylistEntry(activePlaylistId, {
+                    name: playlistName,
+                    items: itemsToPlay
+                });
+            } else {
+                saveMasterPlaylist(itemsToPlay);
+            }
         }
 
         if (onStartPlaylist) {
             onStartPlaylist({ items: itemsToPlay, playlistId: activePlaylistId });
         }
+    };
+
+    const handleRemoveGroupFromPreview = (groupKey) => {
+        const nextItems = generatedItems.filter(it => it.groupKey !== groupKey);
+        setGeneratedItems(nextItems);
+        setIncludedIds(prev => {
+            const next = new Set(prev);
+            next.delete(groupKey);
+            return next;
+        });
+        if (generatedEntry?.id) {
+            const updated = updateMasterPlaylistEntry(generatedEntry.id, {
+                name: playlistName || generatedEntry.name,
+                items: nextItems
+            });
+            if (updated) setGeneratedEntry(updated);
+        }
+        showToast('Removed topic from playlist');
     };
 
     const handleResumeSaved = () => {
@@ -324,13 +391,15 @@ export default function MakePlaylistModal({
                                 <i className="fas fa-list-ol"></i>
                             </span>
                             {step === 'configure'
-                                ? 'Make a Custom Playlist'
+                                ? ((editingPlaylist || generatedEntry) ? 'Edit Playlist Topics' : 'Make a Custom Playlist')
                                 : (generatedEntry?.name || 'Your Custom Playlist')}
                         </h2>
                         <p className="master-selector-subtitle">
                             {step === 'configure'
-                                ? 'Choose topics from your Master Subject and arrange their playback order.'
-                                : 'All topics start minimized — click any topic to expand its videos, or start watching.'}
+                                ? ((editingPlaylist || generatedEntry)
+                                    ? 'Add, remove, or reorder topics below, then save changes or start watching.'
+                                    : 'Choose topics from your Master Subject (filtered subjects apply to the playlist).')
+                                : 'All topics start minimized — click any topic to expand, remove topics, or start watching.'}
                         </p>
                     </div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -462,8 +531,7 @@ export default function MakePlaylistModal({
                                     <p>Select different subjects or click &ldquo;All&rdquo; to show all topics.</p>
                                 </div>
                             ) : (
-                                visibleTopicIds.map((id) => {
-                                    const idx = orderedTopicIds.indexOf(id);
+                                visibleTopicIds.map((id, visIdx) => {
                                     const topic = topicMap.get(id);
                                     if (!topic) return null;
                                     const isChecked = includedIds.has(id);
@@ -497,7 +565,7 @@ export default function MakePlaylistModal({
                                             </label>
                                             <div className="master-playlist-topic-info" onClick={() => toggleInclude(id)}>
                                                 <div className="master-playlist-topic-title">
-                                                    <span className="master-order-num">#{idx + 1}</span>
+                                                    <span className="master-order-num">#{visIdx + 1}</span>
                                                     <span>{topic.topicName}</span>
                                                 </div>
                                                 <div className="master-playlist-topic-sub">
@@ -512,16 +580,16 @@ export default function MakePlaylistModal({
                                             <div className="master-reorder-btns">
                                                 <button
                                                     type="button"
-                                                    disabled={idx === 0}
-                                                    onClick={() => moveTopic(idx, -1)}
+                                                    disabled={visIdx === 0}
+                                                    onClick={() => moveVisibleTopic(visIdx, -1)}
                                                     title="Move Up"
                                                 >
                                                     <i className="fas fa-chevron-up"></i>
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    disabled={idx === orderedTopicIds.length - 1}
-                                                    onClick={() => moveTopic(idx, 1)}
+                                                    disabled={visIdx === visibleTopicIds.length - 1}
+                                                    onClick={() => moveVisibleTopic(visIdx, 1)}
                                                     title="Move Down"
                                                 >
                                                     <i className="fas fa-chevron-down"></i>
@@ -587,10 +655,17 @@ export default function MakePlaylistModal({
                                 const isExpanded = expandedGroups.has(group.instanceKey);
                                 return (
                                     <div key={group.instanceKey} className={`master-preview-group ${isExpanded ? 'expanded' : 'collapsed'}`}>
-                                        <button
-                                            type="button"
+                                        <div
+                                            role="button"
+                                            tabIndex={0}
                                             className="master-preview-group-header clickable"
                                             onClick={() => toggleGroupExpanded(group.instanceKey)}
+                                            onKeyDown={(e) => {
+                                                if (e.key === 'Enter' || e.key === ' ') {
+                                                    e.preventDefault();
+                                                    toggleGroupExpanded(group.instanceKey);
+                                                }
+                                            }}
                                         >
                                             <div className="master-preview-group-left">
                                                 <i className={`fas fa-chevron-${isExpanded ? 'down' : 'right'} master-preview-chevron`}></i>
@@ -605,8 +680,19 @@ export default function MakePlaylistModal({
                                                 <span className="master-preview-dur">
                                                     {formatDuration(group.remainingDuration)} left
                                                 </span>
+                                                <button
+                                                    type="button"
+                                                    className="master-preview-remove-btn"
+                                                    onClick={(e) => {
+                                                        e.stopPropagation();
+                                                        handleRemoveGroupFromPreview(group.groupKey);
+                                                    }}
+                                                    title={`Remove ${group.title} from playlist`}
+                                                >
+                                                    <i className="fas fa-times"></i>
+                                                </button>
                                             </div>
-                                        </button>
+                                        </div>
                                         {isExpanded && (
                                             <div className="master-preview-items">
                                                 {group.items.map((item, vIdx) => (
@@ -650,7 +736,7 @@ export default function MakePlaylistModal({
                                     disabled={livePreviewItems.length === 0}
                                     onClick={handleGeneratePlaylist}
                                 >
-                                    <i className="fas fa-magic"></i> Generate Playlist
+                                    <i className="fas fa-magic"></i> {(editingPlaylist || generatedEntry) ? 'Save & Preview' : 'Generate Playlist'}
                                 </button>
                                 <button
                                     type="button"
@@ -658,7 +744,7 @@ export default function MakePlaylistModal({
                                     disabled={livePreviewItems.length === 0}
                                     onClick={handleStartNow}
                                 >
-                                    <i className="fas fa-play"></i> Start Playlist
+                                    <i className="fas fa-play"></i> {(editingPlaylist || generatedEntry) ? 'Save & Start Playlist' : 'Start Playlist'}
                                 </button>
                             </>
                         ) : (
@@ -668,7 +754,7 @@ export default function MakePlaylistModal({
                                     className="master-btn-secondary"
                                     onClick={() => setStep('configure')}
                                 >
-                                    <i className="fas fa-arrow-left"></i> Edit Order
+                                    <i className="fas fa-sliders-h"></i> Add / Remove Topics
                                 </button>
                                 {onViewAllPlaylists && (
                                     <button

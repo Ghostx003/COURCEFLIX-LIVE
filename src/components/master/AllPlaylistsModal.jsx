@@ -34,6 +34,7 @@ function formatCreatedDate(isoStr) {
 export default function AllPlaylistsModal({
     isOpen,
     onPlayPlaylist,
+    onEditPlaylist,
     onCreateNew,
     onClose
 }) {
@@ -289,7 +290,13 @@ export default function AllPlaylistsModal({
                                                 </div>
                                             )}
 
-                                            <div className="master-saved-playlist-meta">
+                                            <div
+                                                className={`master-saved-playlist-meta ${onEditPlaylist ? 'clickable' : ''}`}
+                                                onClick={() => {
+                                                    if (onEditPlaylist) onEditPlaylist(playlist);
+                                                }}
+                                                title={onEditPlaylist ? 'Click to add, remove, or reorder topics before playing' : undefined}
+                                            >
                                                 {(stats.subjects || []).slice(0, 3).map(sub => (
                                                     <span key={sub} className="master-subject-chip">{sub}</span>
                                                 ))}
@@ -338,6 +345,16 @@ export default function AllPlaylistsModal({
                                         </div>
 
                                         <div className="master-saved-playlist-actions">
+                                            {onEditPlaylist && (
+                                                <button
+                                                    type="button"
+                                                    className="master-btn-outline master-edit-list-btn"
+                                                    onClick={() => onEditPlaylist(playlist)}
+                                                    title="Add, remove, or reorder topics before playing"
+                                                >
+                                                    <i className="fas fa-sliders-h"></i> Edit
+                                                </button>
+                                            )}
                                             <button
                                                 type="button"
                                                 className="primary-btn master-play-list-btn"

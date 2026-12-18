@@ -532,6 +532,29 @@ export function deleteMasterPlaylistEntry(playlistId) {
     return saveSavedMasterPlaylists(next);
 }
 
+export function updateMasterPlaylistEntry(playlistId, { name, items } = {}) {
+    const existing = loadSavedMasterPlaylists();
+    let updatedEntry = null;
+    const next = existing.map(p => {
+        if (String(p.id) !== String(playlistId)) return p;
+        const nextItems = Array.isArray(items) ? items : (p.items || []);
+        const trimmedName = typeof name === 'string' ? name.trim() : '';
+        const resolvedName = trimmedName || p.name || buildDefaultMasterPlaylistName(nextItems, existing.length);
+        updatedEntry = {
+            ...p,
+            name: resolvedName,
+            items: nextItems,
+            updatedAt: new Date().toISOString()
+        };
+        return updatedEntry;
+    });
+    saveSavedMasterPlaylists(next);
+    if (updatedEntry) {
+        saveMasterPlaylist(updatedEntry.items);
+    }
+    return updatedEntry;
+}
+
 export function getSavedMasterPlaylistById(playlistId) {
     if (!playlistId) return null;
     const existing = loadSavedMasterPlaylists();

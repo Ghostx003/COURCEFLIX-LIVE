@@ -29,6 +29,7 @@ export default function MasterSubjectView() {
     const [sortMode, setSortMode] = useState('default');
     const [isSelectorOpen, setIsSelectorOpen] = useState(false);
     const [isPlaylistModalOpen, setIsPlaylistModalOpen] = useState(false);
+    const [editingPlaylist, setEditingPlaylist] = useState(null);
     const [isAllPlaylistsOpen, setIsAllPlaylistsOpen] = useState(false);
     const [savedPlaylistsCount, setSavedPlaylistsCount] = useState(() => loadSavedMasterPlaylists().length);
     const [progressTick, setProgressTick] = useState(0);
@@ -286,7 +287,10 @@ export default function MasterSubjectView() {
                         id="master-make-playlist-btn"
                         className="primary-btn"
                         disabled={resolvedTopics.length === 0}
-                        onClick={() => setIsPlaylistModalOpen(true)}
+                        onClick={() => {
+                            setEditingPlaylist(null);
+                            setIsPlaylistModalOpen(true);
+                        }}
                         title={resolvedTopics.length === 0 ? 'Add topics first to create a playlist' : 'Create a custom cross-subject playlist'}
                     >
                         <i className="fas fa-play-circle"></i> Make a Playlist
@@ -385,20 +389,31 @@ export default function MasterSubjectView() {
             <MakePlaylistModal
                 isOpen={isPlaylistModalOpen}
                 topics={resolvedTopics}
+                editingPlaylist={editingPlaylist}
                 onStartPlaylist={handleStartPlaylist}
                 onViewAllPlaylists={() => {
                     setIsPlaylistModalOpen(false);
+                    setEditingPlaylist(null);
                     setIsAllPlaylistsOpen(true);
                 }}
-                onClose={() => setIsPlaylistModalOpen(false)}
+                onClose={() => {
+                    setIsPlaylistModalOpen(false);
+                    setEditingPlaylist(null);
+                }}
             />
 
             {/* View All Playlists Modal */}
             <AllPlaylistsModal
                 isOpen={isAllPlaylistsOpen}
                 onPlayPlaylist={handleStartPlaylist}
+                onEditPlaylist={(playlist) => {
+                    setIsAllPlaylistsOpen(false);
+                    setEditingPlaylist(playlist);
+                    setIsPlaylistModalOpen(true);
+                }}
                 onCreateNew={() => {
                     setIsAllPlaylistsOpen(false);
+                    setEditingPlaylist(null);
                     setIsPlaylistModalOpen(true);
                 }}
                 onClose={() => setIsAllPlaylistsOpen(false)}

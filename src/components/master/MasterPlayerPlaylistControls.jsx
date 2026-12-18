@@ -19,6 +19,9 @@ export default function MasterPlayerPlaylistControls() {
     });
 
     useEffect(() => {
+        if (typeof window !== 'undefined' && window.__masterSubjectPlayerState) {
+            setPlayerState(window.__masterSubjectPlayerState);
+        }
         const handlePlayerState = (e) => {
             if (e && e.detail) {
                 setPlayerState(e.detail);
