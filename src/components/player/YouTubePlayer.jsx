@@ -69,7 +69,7 @@ function getYouTubeErrorMessage(code) {
 const YT_SPEED_KEY = 'courseflix_yt_playback_rate';
 const YT_SPEED_STEP = 0.1;
 const YT_MIN_SPEED = 0.25;
-const YT_MAX_TARGET_SPEED = 3.5;
+const YT_MAX_TARGET_SPEED = 4.0;
 
 function readSavedYtSpeed() {
     try {
@@ -98,29 +98,20 @@ export default function YouTubePlayer() {
         if (!Number.isFinite(parsed) || parsed <= 0) return speedRef.current;
 
         const target = parseFloat(Math.min(YT_MAX_TARGET_SPEED, Math.max(YT_MIN_SPEED, parsed)).toFixed(2));
-        let appliedRate = target;
         const player = playerRef.current;
-        if (player && readyRef.current) {
+        if (player && readyRef.current && typeof player.setPlaybackRate === 'function') {
             try {
-                const avail = typeof player.getAvailablePlaybackRates === 'function'
-                    ? player.getAvailablePlaybackRates()
-                    : null;
-                const maxApiRate = (Array.isArray(avail) && avail.length > 0)
-                    ? Math.max(...avail)
-                    : 2;
-                appliedRate = Math.min(target, maxApiRate);
-                if (typeof player.setPlaybackRate === 'function') {
-                    // Try setting the exact requested 0.1x rate (up to maxApiRate)
-                    player.setPlaybackRate(appliedRate);
-                }
+                // Pass requested rate directly without clamping to getAvailablePlaybackRates()
+                // so YouTube Premium accounts can apply speeds above 2x (up to 4x) when allowed.
+                player.setPlaybackRate(target);
             } catch {}
         }
 
-        speedRef.current = appliedRate;
+        speedRef.current = target;
         if (savePref) {
-            try { localStorage.setItem(YT_SPEED_KEY, String(appliedRate)); } catch {}
+            try { localStorage.setItem(YT_SPEED_KEY, String(target)); } catch {}
         }
-        return appliedRate;
+        return target;
     }, []);
 
     const stopProgressTimer = useCallback(() => {
