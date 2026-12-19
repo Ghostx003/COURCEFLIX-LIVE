@@ -59,7 +59,39 @@ export default function App() {
         const videoPlayer = document.getElementById('video-player');
         const key = e.key ? (e.key.length === 1 ? e.key.toLowerCase() : e.key) : '';
 
-        // Z (Add Bookmark) - completely block browser extension rewind/advance at root capture phase
+        const ytContainer = document.getElementById('youtube-player-container');
+        const isYtActive = !!(
+          (ytContainer && !ytContainer.classList.contains('hidden')) ||
+          (window.__courseflixYouTubePlayer &&
+            typeof window.__courseflixYouTubePlayer.isActive === 'function' &&
+            window.__courseflixYouTubePlayer.isActive())
+        );
+
+        // When YouTube is active, map Z (slower) & X (faster) without stopImmediatePropagation()
+        // so browser speed extensions like SpeedUp also continue receiving hotkeys.
+        if (isYtActive && !e.ctrlKey && !e.metaKey) {
+          if (key === 'z' && window.__courseflixYouTubePlayer && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
+            const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(-1);
+            if (typeof window.showToast === 'function') {
+              window.showToast(`YouTube Speed: ${newSpeed}x`);
+            }
+            return;
+          }
+          if (key === 'x' && window.__courseflixYouTubePlayer && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
+            const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(1);
+            if (typeof window.showToast === 'function') {
+              const prevNote = newSpeed >= 4.0 ? ' (max)' : '';
+              window.showToast(`YouTube Speed: ${newSpeed}x${prevNote}`);
+            }
+            return;
+          }
+          if (key === 'c') {
+            // Let C pass straight through to extensions (e.g. SpeedUp) while watching YouTube
+            return;
+          }
+        }
+
+        // Z (Add Bookmark) - local video only (blocks browser extension rewind/advance at root capture phase)
         if (key === 'z' && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
@@ -81,25 +113,12 @@ export default function App() {
           return;
         }
 
-        const ytContainer = document.getElementById('youtube-player-container');
-        const isYtActive = !!(
-          (ytContainer && !ytContainer.classList.contains('hidden')) ||
-          (window.__courseflixYouTubePlayer &&
-            typeof window.__courseflixYouTubePlayer.isActive === 'function' &&
-            window.__courseflixYouTubePlayer.isActive())
-        );
-
-        // X (Decrease Speed) - control YouTube IFrame API when YouTube is active, else local video
+        // X (Decrease Speed by 0.1x) - local video only
         if (key === 'x' && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
           if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-          if (isYtActive && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
-            const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(-1);
-            if (typeof window.showToast === 'function') {
-              window.showToast(`YouTube Speed: ${newSpeed}x`);
-            }
-          } else if (videoPlayer) {
+          if (videoPlayer) {
             let newSpeed = (videoPlayer.playbackRate || window.activePlaybackRate || 1.0) - 0.1;
             if (newSpeed < 0.1) newSpeed = 0.1;
             newSpeed = parseFloat(newSpeed.toFixed(2));
@@ -114,18 +133,12 @@ export default function App() {
           return;
         }
 
-        // C (Increase Speed) - control YouTube IFrame API when YouTube is active, else local video
+        // C (Increase Speed by 0.1x) - local video only
         if (key === 'c' && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
           if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-          if (isYtActive && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
-            const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(1);
-            if (typeof window.showToast === 'function') {
-              const prevNote = newSpeed >= 4.0 ? ' (max)' : '';
-              window.showToast(`YouTube Speed: ${newSpeed}x${prevNote}`);
-            }
-          } else if (videoPlayer) {
+          if (videoPlayer) {
             let newSpeed = (videoPlayer.playbackRate || window.activePlaybackRate || 1.0) + 0.1;
             if (newSpeed > 5.0) newSpeed = 5.0;
             newSpeed = parseFloat(newSpeed.toFixed(2));
