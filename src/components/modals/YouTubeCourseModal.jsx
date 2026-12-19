@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { getCourse, getCourses, saveCourse } from '../../services/courseService.js';
 import { calculateCourseProgress, getLectureProgress, invalidateCourseProgressCache } from '../../services/progressService.js';
 import { showToast } from '../../services/utils.js';
@@ -38,7 +39,7 @@ function AddVideoBar({ targetFolderId, placeholder, onAddUrls, error }) {
             <div className="yt-add-video-bar">
                 <input
                     type="text"
-                    className="yt-input yt-url-input"
+                    className="yt-input"
                     value={urlInput}
                     onChange={(e) => setUrlInput(e.target.value)}
                     onKeyDown={handleKeyDown}
@@ -46,7 +47,7 @@ function AddVideoBar({ targetFolderId, placeholder, onAddUrls, error }) {
                 />
                 <input
                     type="text"
-                    className="yt-input yt-title-input"
+                    className="yt-input"
                     value={titleInput}
                     onChange={(e) => setTitleInput(e.target.value)}
                     onKeyDown={handleKeyDown}
@@ -57,7 +58,7 @@ function AddVideoBar({ targetFolderId, placeholder, onAddUrls, error }) {
                 </button>
             </div>
             {error && (
-                <div className="yt-inline-error" style={{ marginTop: '6px' }}>
+                <div className="yt-inline-error" style={{ marginTop: '7px' }}>
                     <i className="fas fa-exclamation-circle"></i>
                     <span>{error}</span>
                 </div>
@@ -78,6 +79,7 @@ export default function YouTubeCourseModal() {
     const [ytFolders, setYtFolders] = useState([]);
     const [ytVideos, setYtVideos] = useState([]);
     const [collapsedFolders, setCollapsedFolders] = useState({});
+    const [activeSection, setActiveSection] = useState('__all__'); // '__all__' | '__root__' | folderId
     const [newFolderName, setNewFolderName] = useState('');
     const [pendingDeleteFolderId, setPendingDeleteFolderId] = useState(null);
     const [errorsByTarget, setErrorsByTarget] = useState({});
@@ -88,9 +90,9 @@ export default function YouTubeCourseModal() {
 
     // Drag-and-drop state
     const [dragItem, setDragItem] = useState(null); // { type: 'video'|'folder', id: string }
-    const [dragOverFolderTarget, setDragOverFolderTarget] = useState(null); // folderId | '__root__' | null
-    const [dragOverVideo, setDragOverVideo] = useState(null); // { id: string, position: 'before'|'after' }
-    const [dragOverFolderCard, setDragOverFolderCard] = useState(null); // folderId | null
+    const [dragOverFolderTarget, setDragOverFolderTarget] = useState(null);
+    const [dragOverVideo, setDragOverVideo] = useState(null);
+    const [dragOverFolderCard, setDragOverFolderCard] = useState(null);
 
     const isMountedRef = useRef(true);
     useEffect(() => {
@@ -108,6 +110,7 @@ export default function YouTubeCourseModal() {
         setYtFolders([]);
         setYtVideos([]);
         setCollapsedFolders({});
+        setActiveSection('__all__');
         setNewFolderName('');
         setPendingDeleteFolderId(null);
         setErrorsByTarget({});
@@ -121,7 +124,6 @@ export default function YouTubeCourseModal() {
         setDragOverFolderCard(null);
     }, []);
 
-    // Listen for open-youtube-course-creator and open-youtube-course-editor events
     useEffect(() => {
         const handleOpenCreator = () => {
             const manageModal = document.getElementById('modal-overlay');
@@ -186,7 +188,6 @@ export default function YouTubeCourseModal() {
         closeModal(returnToManage);
     }, [isDirty, closeModal, returnToManage]);
 
-    // Escape key closes modal safely
     useEffect(() => {
         if (!isOpen) return;
         const onKeyDown = (e) => {
@@ -199,12 +200,10 @@ export default function YouTubeCourseModal() {
         return () => window.removeEventListener('keydown', onKeyDown, true);
     }, [isOpen, handleCancel]);
 
-    // Helper to get videos inside a specific container (null = Main Course)
     const getVideosForFolder = useCallback((folderId) => {
         return ytVideos.filter(v => (folderId ? v.folderId === folderId : !v.folderId));
     }, [ytVideos]);
 
-    // Add one or more YouTube videos into Main Course or a folder
     const handleAddUrls = useCallback((targetFolderId, rawText, customTitleRaw) => {
         const targetKey = targetFolderId || '__root__';
         const { valid, invalid } = parseYouTubeUrlsFromText(rawText);
@@ -245,9 +244,11 @@ export default function YouTubeCourseModal() {
         });
 
         setYtVideos(prev => [...prev, ...addedItems]);
+        if (targetFolderId) {
+            setCollapsedFolders(prev => ({ ...prev, [targetFolderId]: false }));
+        }
         setIsDirty(true);
 
-        // Background auto-fetch real YouTube titles for items without a custom title
         addedItems.forEach(item => {
             if (item.customTitle) return;
             setFetchingIds(prev => ({ ...prev, [item.id]: true }));
@@ -273,7 +274,6 @@ export default function YouTubeCourseModal() {
         return true;
     }, [ytVideos]);
 
-    // Edit video title inline
     const handleUpdateVideoTitle = (videoItemId, newTitle) => {
         setYtVideos(prev => prev.map(v =>
             v.id === videoItemId
@@ -283,13 +283,11 @@ export default function YouTubeCourseModal() {
         setIsDirty(true);
     };
 
-    // Remove a single video
     const handleRemoveVideo = (videoItemId) => {
         setYtVideos(prev => prev.filter(v => v.id !== videoItemId));
         setIsDirty(true);
     };
 
-    // Move a video up or down within its own folder / Main Course
     const handleShiftVideo = (videoItemId, direction) => {
         setYtVideos(prev => {
             const item = prev.find(v => v.id === videoItemId);
@@ -304,14 +302,12 @@ export default function YouTubeCourseModal() {
             const [moved] = updatedGroup.splice(idx, 1);
             updatedGroup.splice(targetIdx, 0, moved);
 
-            // Re-insert group items in their updated relative order while leaving other folders untouched
             let gIdx = 0;
             return prev.map(v => ((v.folderId || null) === folderKey ? updatedGroup[gIdx++] : v));
         });
         setIsDirty(true);
     };
 
-    // Move a video to a different folder (or null for Main Course)
     const handleMoveVideoToFolder = (videoItemId, destFolderId) => {
         const normalizedDest = destFolderId === '__root__' || !destFolderId ? null : destFolderId;
         setYtVideos(prev => {
@@ -323,7 +319,6 @@ export default function YouTubeCourseModal() {
         setIsDirty(true);
     };
 
-    // Drag & drop reorder / move video relative to another video or folder container
     const moveVideoRelative = (sourceId, targetFolderId, targetVideoId = null, position = 'after') => {
         if (!sourceId || sourceId === targetVideoId) return;
         const normalizedDest = targetFolderId === '__root__' || !targetFolderId ? null : targetFolderId;
@@ -345,18 +340,18 @@ export default function YouTubeCourseModal() {
                 }
             }
 
-            // Append to end of target folder
             return [...withoutSource, movedItem];
         });
         setIsDirty(true);
     };
 
-    // Folder management
     const handleAddFolder = () => {
         const name = newFolderName.trim() || `Folder ${ytFolders.length + 1}`;
         const folder = { id: generateYouTubeId('ytf'), name };
         setYtFolders(prev => [...prev, folder]);
         setNewFolderName('');
+        setActiveSection(folder.id);
+        setCollapsedFolders(prev => ({ ...prev, [folder.id]: false }));
         setIsDirty(true);
     };
 
@@ -396,8 +391,11 @@ export default function YouTubeCourseModal() {
         const videosInFolder = getVideosForFolder(folderId);
         if (videosInFolder.length === 0) {
             setYtFolders(prev => prev.filter(f => f.id !== folderId));
+            if (activeSection === folderId) setActiveSection('__all__');
             setIsDirty(true);
         } else {
+            setActiveSection(prev => (prev === '__all__' || prev === folderId ? prev : folderId));
+            setCollapsedFolders(prev => ({ ...prev, [folderId]: false }));
             setPendingDeleteFolderId(folderId);
         }
     };
@@ -407,10 +405,10 @@ export default function YouTubeCourseModal() {
         if (deleteVideosToo) {
             setYtVideos(prev => prev.filter(v => v.folderId !== folderId));
         } else {
-            // Safe default: move videos inside deleted folder back to Main Course
             setYtVideos(prev => prev.map(v => v.folderId === folderId ? { ...v, folderId: null } : v));
         }
         setPendingDeleteFolderId(null);
+        if (activeSection === folderId) setActiveSection('__all__');
         setIsDirty(true);
     };
 
@@ -418,7 +416,16 @@ export default function YouTubeCourseModal() {
         setCollapsedFolders(prev => ({ ...prev, [folderId]: !prev[folderId] }));
     };
 
-    // Save course persistently
+    const handleExpandAll = () => {
+        setCollapsedFolders({});
+    };
+
+    const handleCollapseAll = () => {
+        const next = {};
+        ytFolders.forEach(f => { next[f.id] = true; });
+        setCollapsedFolders(next);
+    };
+
     const handleSave = async () => {
         const trimmedTitle = title.trim();
         if (!trimmedTitle) {
@@ -444,7 +451,6 @@ export default function YouTubeCourseModal() {
             calculateCourseProgress(coursePayload, true);
             await saveCourse(coursePayload);
 
-            // Dispatch update events so Dashboard, CourseContext, and Player refresh immediately
             if (typeof window !== 'undefined') {
                 window.dispatchEvent(new CustomEvent('courseflix:data-updated', {
                     detail: { courseId: coursePayload.id, isYouTubeCourse: true }
@@ -468,7 +474,6 @@ export default function YouTubeCourseModal() {
         }
     };
 
-    // Render a single draggable video row
     const renderVideoRow = (video, idx, totalInGroup, folderId) => {
         const isCompleted = mode === 'edit' && editingCourse
             ? !!getLectureProgress(editingCourse.id, video.id)?.completed
@@ -594,8 +599,22 @@ export default function YouTubeCourseModal() {
     const rootVideos = getVideosForFolder(null);
     const totalVideos = ytVideos.length;
     const totalFolders = ytFolders.length;
+    const completedCount = (mode === 'edit' && editingCourse)
+        ? ytVideos.filter(v => !!getLectureProgress(editingCourse.id, v.id)?.completed).length
+        : 0;
 
-    return (
+    const showRootSection = activeSection === '__all__' || activeSection === '__root__';
+    const visibleFolders = activeSection === '__all__'
+        ? ytFolders
+        : ytFolders.filter(f => f.id === activeSection);
+
+    const activeSectionLabel = activeSection === '__all__'
+        ? 'All Sections'
+        : activeSection === '__root__'
+            ? 'Main Course (Direct Videos)'
+            : (ytFolders.find(f => f.id === activeSection)?.name || 'Folder');
+
+    return createPortal(
         <div
             className="yt-modal-overlay"
             onMouseDown={(e) => {
@@ -603,6 +622,7 @@ export default function YouTubeCourseModal() {
             }}
         >
             <div className="yt-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="yt-modal-heading">
+                {/* Header */}
                 <div className="yt-modal-header">
                     <div className="yt-modal-title-wrap">
                         <div className="yt-modal-badge-icon">
@@ -610,356 +630,507 @@ export default function YouTubeCourseModal() {
                         </div>
                         <div>
                             <h2 id="yt-modal-heading">
-                                {mode === 'edit' ? 'Edit YouTube Course' : 'Create YouTube Course'}
+                                {mode === 'edit' ? 'Edit YouTube Course' : 'YouTube Course Studio'}
                             </h2>
                             <p className="yt-modal-subtitle">
-                                Add unlimited YouTube links, organize with optional folders, and drag-and-drop anytime.
+                                Build your course with unlimited links, folders, drag-and-drop sorting, and persistent editing.
                             </p>
                         </div>
                     </div>
-                    <button type="button" className="yt-modal-close-btn" onClick={handleCancel} title="Close">
-                        &times;
-                    </button>
+                    <div className="yt-header-right">
+                        <span className="yt-header-stats-pill">
+                            <span><i className="fas fa-video" style={{ marginRight: '5px', color: '#f87171' }}></i>{totalVideos} videos</span>
+                            <span style={{ opacity: 0.4 }}>•</span>
+                            <span><i className="fas fa-folder" style={{ marginRight: '5px', color: '#34d399' }}></i>{totalFolders} folders</span>
+                            {completedCount > 0 && (
+                                <>
+                                    <span style={{ opacity: 0.4 }}>•</span>
+                                    <span style={{ color: '#34d399' }}><i className="fas fa-check-circle" style={{ marginRight: '4px' }}></i>{completedCount} done</span>
+                                </>
+                            )}
+                        </span>
+                        <button type="button" className="yt-modal-close-btn" onClick={handleCancel} title="Close">
+                            &times;
+                        </button>
+                    </div>
                 </div>
 
-                <div className="yt-modal-body">
-                    {/* Course Metadata */}
-                    <div className="yt-meta-grid">
-                        <div className="yt-field">
-                            <label htmlFor="yt-course-title-input">
-                                Course Title <span style={{ color: '#ef4444' }}>*</span>
-                            </label>
-                            <input
-                                id="yt-course-title-input"
-                                type="text"
-                                className="yt-input"
-                                value={title}
-                                onChange={(e) => {
-                                    setTitle(e.target.value);
-                                    if (titleError) setTitleError('');
-                                    setIsDirty(true);
-                                }}
-                                placeholder="e.g. Operating Systems – Complete Course"
-                                autoFocus
-                            />
-                            {titleError && (
-                                <div className="yt-inline-error" style={{ marginTop: '6px' }}>
-                                    <i className="fas fa-exclamation-circle"></i>
-                                    <span>{titleError}</span>
+                {/* Two-Pane Workspace Body */}
+                <div className="yt-workspace-shell">
+                    {/* Left Sidebar: Course Info + Folder Navigation */}
+                    <aside className="yt-sidebar">
+                        <div className="yt-sidebar-scroll">
+                            <div className="yt-sidebar-section">
+                                <div className="yt-sidebar-label">Course Details</div>
+                                <div className="yt-field">
+                                    <label htmlFor="yt-course-title-input">
+                                        Course Title <span style={{ color: '#ef4444' }}>*</span>
+                                    </label>
+                                    <input
+                                        id="yt-course-title-input"
+                                        type="text"
+                                        className="yt-input"
+                                        value={title}
+                                        onChange={(e) => {
+                                            setTitle(e.target.value);
+                                            if (titleError) setTitleError('');
+                                            setIsDirty(true);
+                                        }}
+                                        placeholder="e.g. Operating Systems – Complete Course"
+                                        autoFocus
+                                    />
+                                    {titleError && (
+                                        <div className="yt-inline-error">
+                                            <i className="fas fa-exclamation-circle"></i>
+                                            <span>{titleError}</span>
+                                        </div>
+                                    )}
                                 </div>
-                            )}
-                        </div>
-                        <div className="yt-field">
-                            <label htmlFor="yt-course-faculty-input">Instructor / Channel (Optional)</label>
-                            <input
-                                id="yt-course-faculty-input"
-                                type="text"
-                                className="yt-input"
-                                value={facultyName}
-                                onChange={(e) => {
-                                    setFacultyName(e.target.value);
-                                    setIsDirty(true);
-                                }}
-                                placeholder="e.g. Gate Smashers"
-                            />
-                        </div>
-                    </div>
 
-                    {/* Split by Folder toggle */}
-                    <label className="yt-split-toggle-row">
-                        <div>
-                            <strong>
-                                <i className="fas fa-folder-tree" style={{ color: 'var(--accent-primary, #10b981)' }}></i>
-                                Split by Folder
-                            </strong>
-                            <span>
-                                {isSplitView
-                                    ? 'Enabled: Sidebar displays folders as collapsible section headings.'
-                                    : 'Disabled: Sidebar shows a continuous playlist (your folders stay saved internally).'}
-                            </span>
-                        </div>
-                        <input
-                            type="checkbox"
-                            checked={isSplitView}
-                            onChange={(e) => {
-                                setIsSplitView(e.target.checked);
-                                setIsDirty(true);
-                            }}
-                        />
-                    </label>
+                                <div className="yt-field">
+                                    <label htmlFor="yt-course-faculty-input">Instructor / Channel (Optional)</label>
+                                    <input
+                                        id="yt-course-faculty-input"
+                                        type="text"
+                                        className="yt-input"
+                                        value={facultyName}
+                                        onChange={(e) => {
+                                            setFacultyName(e.target.value);
+                                            setIsDirty(true);
+                                        }}
+                                        placeholder="e.g. Gate Smashers"
+                                    />
+                                </div>
 
-                    {/* Main Course (Direct / Unfoldered) Videos */}
-                    <div
-                        className={`yt-section-card is-root ${dragOverFolderTarget === '__root__' && dragItem?.type === 'video' ? 'is-drag-over' : ''}`}
-                        onDragOver={(e) => {
-                            if (dragItem?.type !== 'video') return;
-                            e.preventDefault();
-                            setDragOverFolderTarget('__root__');
-                        }}
-                        onDragLeave={(e) => {
-                            if (!e.currentTarget.contains(e.relatedTarget)) {
-                                setDragOverFolderTarget(prev => prev === '__root__' ? null : prev);
-                            }
-                        }}
-                        onDrop={(e) => {
-                            if (dragItem?.type !== 'video') return;
-                            e.preventDefault();
-                            moveVideoRelative(dragItem.id, null);
-                            setDragItem(null);
-                            setDragOverVideo(null);
-                            setDragOverFolderTarget(null);
-                        }}
-                    >
-                        <div className="yt-section-header">
-                            <span className="yt-section-pill root-pill">
-                                <i className="fas fa-list" style={{ marginRight: '5px' }}></i>
-                                Main Course
-                            </span>
-                            <span style={{ fontSize: '0.83rem', fontWeight: 700, color: 'var(--text-primary)' }}>
-                                Direct Videos (Outside Folders)
-                            </span>
-                            <span className="yt-count-badge" style={{ marginLeft: 'auto' }}>
-                                {rootVideos.length} {rootVideos.length === 1 ? 'video' : 'videos'}
-                            </span>
-                        </div>
-                        <div className="yt-section-body">
-                            <AddVideoBar
-                                targetFolderId={null}
-                                placeholder="Paste YouTube video link(s) to add directly to main course..."
-                                onAddUrls={handleAddUrls}
-                                error={errorsByTarget.__root__}
-                            />
-                            <div className="yt-video-list">
-                                {rootVideos.length === 0 ? (
-                                    <div className="yt-empty-zone">
-                                        No direct videos yet. Paste a YouTube link above or drag videos here from any folder.
+                                <label className="yt-split-toggle-row">
+                                    <div>
+                                        <strong>
+                                            <i className="fas fa-folder-tree" style={{ color: '#34d399' }}></i>
+                                            Split by Folder
+                                        </strong>
+                                        <span>
+                                            {isSplitView
+                                                ? 'Sidebar grouped by folders.'
+                                                : 'Continuous playlist view.'}
+                                        </span>
                                     </div>
-                                ) : (
-                                    rootVideos.map((v, idx) => renderVideoRow(v, idx, rootVideos.length, null))
+                                    <input
+                                        type="checkbox"
+                                        checked={isSplitView}
+                                        onChange={(e) => {
+                                            setIsSplitView(e.target.checked);
+                                            setIsDirty(true);
+                                        }}
+                                    />
+                                </label>
+                            </div>
+
+                            <div className="yt-sidebar-section">
+                                <div className="yt-sidebar-label">
+                                    <span>Course Structure</span>
+                                    <span>{totalFolders} {totalFolders === 1 ? 'folder' : 'folders'}</span>
+                                </div>
+
+                                <div className="yt-nav-list">
+                                    <button
+                                        type="button"
+                                        className={`yt-nav-item ${activeSection === '__all__' ? 'active' : ''}`}
+                                        onClick={() => setActiveSection('__all__')}
+                                    >
+                                        <i className="fas fa-th-list" style={{ color: '#94a3b8' }}></i>
+                                        <span className="yt-nav-item-label">All Sections</span>
+                                        <span className="yt-nav-count">{totalVideos}</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        className={`yt-nav-item ${activeSection === '__root__' ? 'active' : ''} ${dragItem?.type === 'video' && dragOverFolderTarget === '__root__' ? 'is-drag-over' : ''}`}
+                                        onClick={() => setActiveSection('__root__')}
+                                        onDragOver={(e) => {
+                                            if (dragItem?.type !== 'video') return;
+                                            e.preventDefault();
+                                            setDragOverFolderTarget('__root__');
+                                        }}
+                                        onDragLeave={() => setDragOverFolderTarget(prev => prev === '__root__' ? null : prev)}
+                                        onDrop={(e) => {
+                                            if (dragItem?.type !== 'video') return;
+                                            e.preventDefault();
+                                            moveVideoRelative(dragItem.id, null);
+                                            setDragItem(null);
+                                            setDragOverFolderTarget(null);
+                                        }}
+                                    >
+                                        <i className="fas fa-list" style={{ color: '#60a5fa' }}></i>
+                                        <span className="yt-nav-item-label">Main Course</span>
+                                        <span className="yt-nav-count">{rootVideos.length}</span>
+                                    </button>
+
+                                    {ytFolders.map((folder, fIdx) => {
+                                        const count = getVideosForFolder(folder.id).length;
+                                        const isVideoDrop = dragItem?.type === 'video' && dragOverFolderTarget === folder.id;
+                                        const isFolderDrop = dragItem?.type === 'folder' && dragOverFolderCard === folder.id && dragItem.id !== folder.id;
+                                        return (
+                                            <button
+                                                key={folder.id}
+                                                type="button"
+                                                className={`yt-nav-item ${activeSection === folder.id ? 'active' : ''} ${isVideoDrop || isFolderDrop ? 'is-drag-over' : ''}`}
+                                                draggable
+                                                onClick={() => {
+                                                    setActiveSection(folder.id);
+                                                    setCollapsedFolders(prev => ({ ...prev, [folder.id]: false }));
+                                                }}
+                                                onDragStart={(e) => {
+                                                    setDragItem({ type: 'folder', id: folder.id });
+                                                    e.dataTransfer.effectAllowed = 'move';
+                                                    e.dataTransfer.setData('text/plain', `folder:${folder.id}`);
+                                                }}
+                                                onDragEnd={() => {
+                                                    setDragItem(null);
+                                                    setDragOverFolderCard(null);
+                                                    setDragOverFolderTarget(null);
+                                                }}
+                                                onDragOver={(e) => {
+                                                    if (dragItem?.type === 'video') {
+                                                        e.preventDefault();
+                                                        setDragOverFolderTarget(folder.id);
+                                                    } else if (dragItem?.type === 'folder' && dragItem.id !== folder.id) {
+                                                        e.preventDefault();
+                                                        setDragOverFolderCard(folder.id);
+                                                    }
+                                                }}
+                                                onDragLeave={() => {
+                                                    setDragOverFolderTarget(prev => prev === folder.id ? null : prev);
+                                                    setDragOverFolderCard(prev => prev === folder.id ? null : prev);
+                                                }}
+                                                onDrop={(e) => {
+                                                    if (dragItem?.type === 'video') {
+                                                        e.preventDefault();
+                                                        moveVideoRelative(dragItem.id, folder.id);
+                                                        setDragItem(null);
+                                                        setDragOverFolderTarget(null);
+                                                    } else if (dragItem?.type === 'folder') {
+                                                        e.preventDefault();
+                                                        handleReorderFolder(dragItem.id, folder.id);
+                                                        setDragItem(null);
+                                                        setDragOverFolderCard(null);
+                                                    }
+                                                }}
+                                                title={`Folder ${fIdx + 1}: ${folder.name} — Click to focus or drop videos here`}
+                                            >
+                                                <i className="fas fa-folder" style={{ color: '#34d399' }}></i>
+                                                <span className="yt-nav-item-label">{folder.name || `Folder ${fIdx + 1}`}</span>
+                                                <span className="yt-nav-count">{count}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+
+                                <div className="yt-add-folder-stack">
+                                    <input
+                                        type="text"
+                                        className="yt-input"
+                                        style={{ padding: '8px 10px', fontSize: '0.82rem' }}
+                                        value={newFolderName}
+                                        onChange={(e) => setNewFolderName(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleAddFolder();
+                                            }
+                                        }}
+                                        placeholder="New folder name..."
+                                    />
+                                    <button type="button" className="yt-add-folder-btn" onClick={handleAddFolder}>
+                                        <i className="fas fa-folder-plus"></i> Add
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </aside>
+
+                    {/* Right Main Content Pane */}
+                    <main className="yt-main-pane">
+                        <div className="yt-main-toolbar">
+                            <div className="yt-main-toolbar-title">
+                                <h3>{activeSectionLabel}</h3>
+                                {activeSection !== '__all__' && (
+                                    <button
+                                        type="button"
+                                        className="yt-subtle-btn"
+                                        onClick={() => setActiveSection('__all__')}
+                                    >
+                                        <i className="fas fa-th-list"></i> Show All
+                                    </button>
+                                )}
+                            </div>
+                            <div className="yt-main-toolbar-actions">
+                                {activeSection === '__all__' && ytFolders.length > 0 && (
+                                    <>
+                                        <button type="button" className="yt-subtle-btn" onClick={handleExpandAll}>
+                                            <i className="fas fa-expand-alt"></i> Expand All
+                                        </button>
+                                        <button type="button" className="yt-subtle-btn" onClick={handleCollapseAll}>
+                                            <i className="fas fa-compress-alt"></i> Collapse All
+                                        </button>
+                                    </>
                                 )}
                             </div>
                         </div>
-                    </div>
 
-                    {/* Folders Header + Add Folder */}
-                    <div className="yt-folders-toolbar">
-                        <h3 className="yt-folders-heading">
-                            <i className="fas fa-folder" style={{ color: 'var(--accent-primary, #10b981)' }}></i>
-                            Folders (Optional)
-                            <span className="yt-count-badge">({totalFolders})</span>
-                        </h3>
-                        <div className="yt-add-folder-bar">
-                            <input
-                                type="text"
-                                className="yt-input"
-                                style={{ width: '210px', padding: '8px 11px', fontSize: '0.84rem' }}
-                                value={newFolderName}
-                                onChange={(e) => setNewFolderName(e.target.value)}
-                                onKeyDown={(e) => {
-                                    if (e.key === 'Enter') {
-                                        e.preventDefault();
-                                        handleAddFolder();
-                                    }
-                                }}
-                                placeholder="New folder name (e.g. Introduction)"
-                            />
-                            <button type="button" className="yt-add-folder-btn" onClick={handleAddFolder}>
-                                <i className="fas fa-folder-plus"></i> Add Folder
-                            </button>
-                        </div>
-                    </div>
-
-                    {/* Folder Cards */}
-                    {ytFolders.length === 0 ? (
-                        <div className="yt-empty-zone" style={{ padding: '18px' }}>
-                            No folders created yet. You can save as a simple playlist, or click <strong>Add Folder</strong> to organize videos into sections.
-                        </div>
-                    ) : (
-                        ytFolders.map((folder, fIdx) => {
-                            const folderVideos = getVideosForFolder(folder.id);
-                            const isCollapsed = !!collapsedFolders[folder.id];
-                            const isConfirmingDelete = pendingDeleteFolderId === folder.id;
-                            const isVideoDropOver = dragItem?.type === 'video' && dragOverFolderTarget === folder.id;
-                            const isFolderDropOver = dragItem?.type === 'folder' && dragOverFolderCard === folder.id && dragItem.id !== folder.id;
-
-                            return (
-                                <div
-                                    key={folder.id}
-                                    className={`yt-section-card ${dragItem?.type === 'folder' && dragItem.id === folder.id ? 'is-dragging-folder' : ''} ${isVideoDropOver || isFolderDropOver ? 'is-drag-over' : ''}`}
-                                    draggable
-                                    onDragStart={(e) => {
-                                        if (e.target.closest('.yt-video-row') || e.target.closest('input') || e.target.closest('button') || e.target.closest('select')) {
-                                            return;
-                                        }
-                                        setDragItem({ type: 'folder', id: folder.id });
-                                        e.dataTransfer.effectAllowed = 'move';
-                                        e.dataTransfer.setData('text/plain', `folder:${folder.id}`);
-                                    }}
-                                    onDragEnd={() => {
-                                        setDragItem(null);
-                                        setDragOverFolderCard(null);
-                                        setDragOverFolderTarget(null);
-                                        setDragOverVideo(null);
-                                    }}
+                        <div className="yt-main-scroll">
+                            {/* Main Course Direct Videos */}
+                            {showRootSection && (
+                                <section
+                                    className={`yt-section-card is-root ${dragOverFolderTarget === '__root__' && dragItem?.type === 'video' ? 'is-drag-over' : ''}`}
                                     onDragOver={(e) => {
-                                        if (dragItem?.type === 'folder' && dragItem.id !== folder.id) {
-                                            e.preventDefault();
-                                            setDragOverFolderCard(folder.id);
-                                        } else if (dragItem?.type === 'video') {
-                                            e.preventDefault();
-                                            setDragOverFolderTarget(folder.id);
-                                        }
+                                        if (dragItem?.type !== 'video') return;
+                                        e.preventDefault();
+                                        setDragOverFolderTarget('__root__');
                                     }}
                                     onDragLeave={(e) => {
                                         if (!e.currentTarget.contains(e.relatedTarget)) {
-                                            setDragOverFolderCard(prev => prev === folder.id ? null : prev);
-                                            setDragOverFolderTarget(prev => prev === folder.id ? null : prev);
+                                            setDragOverFolderTarget(prev => prev === '__root__' ? null : prev);
                                         }
                                     }}
                                     onDrop={(e) => {
-                                        if (dragItem?.type === 'folder') {
-                                            e.preventDefault();
-                                            handleReorderFolder(dragItem.id, folder.id);
-                                            setDragItem(null);
-                                            setDragOverFolderCard(null);
-                                        } else if (dragItem?.type === 'video') {
-                                            e.preventDefault();
-                                            moveVideoRelative(dragItem.id, folder.id);
-                                            setDragItem(null);
-                                            setDragOverVideo(null);
-                                            setDragOverFolderTarget(null);
-                                        }
+                                        if (dragItem?.type !== 'video') return;
+                                        e.preventDefault();
+                                        moveVideoRelative(dragItem.id, null);
+                                        setDragItem(null);
+                                        setDragOverVideo(null);
+                                        setDragOverFolderTarget(null);
                                     }}
                                 >
                                     <div className="yt-section-header">
-                                        <i className="fas fa-grip-vertical yt-drag-handle" title="Drag folder to reorder"></i>
-                                        <button
-                                            type="button"
-                                            className="yt-icon-btn"
-                                            onClick={() => toggleFolderCollapse(folder.id)}
-                                            title={isCollapsed ? 'Expand folder' : 'Collapse folder'}
-                                        >
-                                            <i className={`fas ${isCollapsed ? 'fa-chevron-right' : 'fa-chevron-down'}`}></i>
-                                        </button>
-                                        <span className="yt-section-pill folder-pill">
-                                            Folder {fIdx + 1}
+                                        <span className="yt-section-pill root-pill">
+                                            <i className="fas fa-list" style={{ marginRight: '5px' }}></i>
+                                            Main Course
                                         </span>
-                                        <input
-                                            type="text"
-                                            className="yt-folder-name-input"
-                                            value={folder.name}
-                                            onChange={(e) => handleRenameFolder(folder.id, e.target.value)}
-                                            placeholder="Folder name"
-                                            title="Click to rename folder"
-                                        />
-                                        <span className="yt-count-badge">
-                                            {folderVideos.length} {folderVideos.length === 1 ? 'video' : 'videos'}
+                                        <span style={{ fontSize: '0.88rem', fontWeight: 700, color: '#e2e8f0' }}>
+                                            Direct Videos (Outside Folders)
                                         </span>
-                                        <button
-                                            type="button"
-                                            className="yt-icon-btn"
-                                            disabled={fIdx === 0}
-                                            onClick={() => handleShiftFolder(folder.id, -1)}
-                                            title="Move folder up"
-                                        >
-                                            <i className="fas fa-arrow-up"></i>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="yt-icon-btn"
-                                            disabled={fIdx === ytFolders.length - 1}
-                                            onClick={() => handleShiftFolder(folder.id, 1)}
-                                            title="Move folder down"
-                                        >
-                                            <i className="fas fa-arrow-down"></i>
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className="yt-icon-btn danger"
-                                            onClick={() => handleRequestDeleteFolder(folder.id)}
-                                            title="Delete folder"
-                                        >
-                                            <i className="fas fa-trash"></i>
-                                        </button>
+                                        <span className="yt-count-badge" style={{ marginLeft: 'auto' }}>
+                                            {rootVideos.length} {rootVideos.length === 1 ? 'video' : 'videos'}
+                                        </span>
                                     </div>
-
-                                    {isConfirmingDelete && (
-                                        <div className="yt-confirm-banner">
-                                            <p>
-                                                <strong>&ldquo;{folder.name || 'Untitled Folder'}&rdquo;</strong> contains{' '}
-                                                <strong>{folderVideos.length}</strong> {folderVideos.length === 1 ? 'video' : 'videos'}.
-                                                What should happen to them?
-                                            </p>
-                                            <div className="yt-confirm-actions">
-                                                <button
-                                                    type="button"
-                                                    className="yt-confirm-btn safe"
-                                                    onClick={() => handleConfirmDeleteFolder(folder.id, false)}
-                                                >
-                                                    <i className="fas fa-arrow-up"></i> Move videos to Main Course & delete folder
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="yt-confirm-btn danger"
-                                                    onClick={() => handleConfirmDeleteFolder(folder.id, true)}
-                                                >
-                                                    <i className="fas fa-trash"></i> Delete folder & videos
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    className="yt-confirm-btn"
-                                                    onClick={() => setPendingDeleteFolderId(null)}
-                                                >
-                                                    Cancel
-                                                </button>
-                                            </div>
+                                    <div className="yt-section-body">
+                                        <AddVideoBar
+                                            targetFolderId={null}
+                                            placeholder="Paste YouTube video link(s) to add directly to Main Course..."
+                                            onAddUrls={handleAddUrls}
+                                            error={errorsByTarget.__root__}
+                                        />
+                                        <div className="yt-video-list">
+                                            {rootVideos.length === 0 ? (
+                                                <div className="yt-empty-zone">
+                                                    No direct videos yet. Paste a YouTube link above or drag videos here from any folder.
+                                                </div>
+                                            ) : (
+                                                rootVideos.map((v, idx) => renderVideoRow(v, idx, rootVideos.length, null))
+                                            )}
                                         </div>
-                                    )}
+                                    </div>
+                                </section>
+                            )}
 
-                                    {!isCollapsed && (
-                                        <div className="yt-section-body">
-                                            <AddVideoBar
-                                                targetFolderId={folder.id}
-                                                placeholder={`Paste YouTube link(s) to add to "${folder.name || 'this folder'}"...`}
-                                                onAddUrls={handleAddUrls}
-                                                error={errorsByTarget[folder.id]}
+                            {/* Folder Cards */}
+                            {visibleFolders.map((folder) => {
+                                const fIdx = ytFolders.findIndex(f => f.id === folder.id);
+                                const folderVideos = getVideosForFolder(folder.id);
+                                const isCollapsed = activeSection === '__all__' && !!collapsedFolders[folder.id];
+                                const isConfirmingDelete = pendingDeleteFolderId === folder.id;
+                                const isVideoDropOver = dragItem?.type === 'video' && dragOverFolderTarget === folder.id;
+                                const isFolderDropOver = dragItem?.type === 'folder' && dragOverFolderCard === folder.id && dragItem.id !== folder.id;
+
+                                return (
+                                    <section
+                                        key={folder.id}
+                                        className={`yt-section-card ${isCollapsed ? 'is-collapsed' : ''} ${dragItem?.type === 'folder' && dragItem.id === folder.id ? 'is-dragging-folder' : ''} ${isVideoDropOver || isFolderDropOver ? 'is-drag-over' : ''}`}
+                                        draggable
+                                        onDragStart={(e) => {
+                                            if (e.target.closest('.yt-video-row') || e.target.closest('input') || e.target.closest('button') || e.target.closest('select')) {
+                                                return;
+                                            }
+                                            setDragItem({ type: 'folder', id: folder.id });
+                                            e.dataTransfer.effectAllowed = 'move';
+                                            e.dataTransfer.setData('text/plain', `folder:${folder.id}`);
+                                        }}
+                                        onDragEnd={() => {
+                                            setDragItem(null);
+                                            setDragOverFolderCard(null);
+                                            setDragOverFolderTarget(null);
+                                            setDragOverVideo(null);
+                                        }}
+                                        onDragOver={(e) => {
+                                            if (dragItem?.type === 'folder' && dragItem.id !== folder.id) {
+                                                e.preventDefault();
+                                                setDragOverFolderCard(folder.id);
+                                            } else if (dragItem?.type === 'video') {
+                                                e.preventDefault();
+                                                setDragOverFolderTarget(folder.id);
+                                            }
+                                        }}
+                                        onDragLeave={(e) => {
+                                            if (!e.currentTarget.contains(e.relatedTarget)) {
+                                                setDragOverFolderCard(prev => prev === folder.id ? null : prev);
+                                                setDragOverFolderTarget(prev => prev === folder.id ? null : prev);
+                                            }
+                                        }}
+                                        onDrop={(e) => {
+                                            if (dragItem?.type === 'folder') {
+                                                e.preventDefault();
+                                                handleReorderFolder(dragItem.id, folder.id);
+                                                setDragItem(null);
+                                                setDragOverFolderCard(null);
+                                            } else if (dragItem?.type === 'video') {
+                                                e.preventDefault();
+                                                moveVideoRelative(dragItem.id, folder.id);
+                                                setDragItem(null);
+                                                setDragOverVideo(null);
+                                                setDragOverFolderTarget(null);
+                                            }
+                                        }}
+                                    >
+                                        <div className="yt-section-header">
+                                            <i className="fas fa-grip-vertical yt-drag-handle" title="Drag folder to reorder"></i>
+                                            {activeSection === '__all__' && (
+                                                <button
+                                                    type="button"
+                                                    className="yt-icon-btn"
+                                                    onClick={() => toggleFolderCollapse(folder.id)}
+                                                    title={isCollapsed ? 'Expand folder' : 'Collapse folder'}
+                                                >
+                                                    <i className={`fas ${isCollapsed ? 'fa-chevron-right' : 'fa-chevron-down'}`}></i>
+                                                </button>
+                                            )}
+                                            <span className="yt-section-pill folder-pill">
+                                                Folder {fIdx + 1}
+                                            </span>
+                                            <input
+                                                type="text"
+                                                className="yt-folder-name-input"
+                                                value={folder.name}
+                                                onChange={(e) => handleRenameFolder(folder.id, e.target.value)}
+                                                placeholder="Folder name"
+                                                title="Click to rename folder"
                                             />
-                                            <div className="yt-video-list">
-                                                {folderVideos.length === 0 ? (
-                                                    <div className="yt-empty-zone">
-                                                        This folder is empty. Paste a YouTube link above or drag videos into it.
-                                                    </div>
-                                                ) : (
-                                                    folderVideos.map((v, idx) => renderVideoRow(v, idx, folderVideos.length, folder.id))
-                                                )}
-                                            </div>
+                                            <span className="yt-count-badge">
+                                                {folderVideos.length} {folderVideos.length === 1 ? 'video' : 'videos'}
+                                            </span>
+                                            <button
+                                                type="button"
+                                                className="yt-icon-btn"
+                                                disabled={fIdx === 0}
+                                                onClick={() => handleShiftFolder(folder.id, -1)}
+                                                title="Move folder up"
+                                            >
+                                                <i className="fas fa-arrow-up"></i>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="yt-icon-btn"
+                                                disabled={fIdx === ytFolders.length - 1}
+                                                onClick={() => handleShiftFolder(folder.id, 1)}
+                                                title="Move folder down"
+                                            >
+                                                <i className="fas fa-arrow-down"></i>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                className="yt-icon-btn danger"
+                                                onClick={() => handleRequestDeleteFolder(folder.id)}
+                                                title="Delete folder"
+                                            >
+                                                <i className="fas fa-trash"></i>
+                                            </button>
                                         </div>
-                                    )}
+
+                                        {isConfirmingDelete && (
+                                            <div className="yt-confirm-banner">
+                                                <p>
+                                                    <strong>&ldquo;{folder.name || 'Untitled Folder'}&rdquo;</strong> contains{' '}
+                                                    <strong>{folderVideos.length}</strong> {folderVideos.length === 1 ? 'video' : 'videos'}.
+                                                    What should happen to them?
+                                                </p>
+                                                <div className="yt-confirm-actions">
+                                                    <button
+                                                        type="button"
+                                                        className="yt-confirm-btn safe"
+                                                        onClick={() => handleConfirmDeleteFolder(folder.id, false)}
+                                                    >
+                                                        <i className="fas fa-arrow-up"></i> Move videos to Main Course & delete folder
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="yt-confirm-btn danger"
+                                                        onClick={() => handleConfirmDeleteFolder(folder.id, true)}
+                                                    >
+                                                        <i className="fas fa-trash"></i> Delete folder & videos
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="yt-confirm-btn"
+                                                        onClick={() => setPendingDeleteFolderId(null)}
+                                                    >
+                                                        Cancel
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {!isCollapsed && (
+                                            <div className="yt-section-body">
+                                                <AddVideoBar
+                                                    targetFolderId={folder.id}
+                                                    placeholder={`Paste YouTube link(s) to add to "${folder.name || 'this folder'}"...`}
+                                                    onAddUrls={handleAddUrls}
+                                                    error={errorsByTarget[folder.id]}
+                                                />
+                                                <div className="yt-video-list">
+                                                    {folderVideos.length === 0 ? (
+                                                        <div className="yt-empty-zone">
+                                                            This folder is empty. Paste a YouTube link above or drag videos into it.
+                                                        </div>
+                                                    ) : (
+                                                        folderVideos.map((v, idx) => renderVideoRow(v, idx, folderVideos.length, folder.id))
+                                                    )}
+                                                </div>
+                                            </div>
+                                        )}
+                                    </section>
+                                );
+                            })}
+
+                            {activeSection === '__all__' && ytFolders.length === 0 && (
+                                <div className="yt-empty-zone" style={{ padding: '24px', flexShrink: 0 }}>
+                                    No folders created yet. You can save as a simple playlist, or add a folder from the left sidebar to organize videos into sections.
                                 </div>
-                            );
-                        })
-                    )}
+                            )}
+                        </div>
+                    </main>
                 </div>
 
+                {/* Footer */}
                 <div className="yt-modal-footer">
                     <div className="yt-footer-stats">
-                        <i className="fab fa-youtube" style={{ color: '#ef4444', marginRight: '6px' }}></i>
-                        {totalVideos} {totalVideos === 1 ? 'video' : 'videos'} &bull; {totalFolders} {totalFolders === 1 ? 'folder' : 'folders'}
+                        <i className="fab fa-youtube" style={{ color: '#ef4444' }}></i>
+                        <span>{totalVideos} {totalVideos === 1 ? 'video' : 'videos'} &bull; {totalFolders} {totalFolders === 1 ? 'folder' : 'folders'}</span>
                     </div>
                     <div className="yt-footer-actions">
-                        <button type="button" className="secondary-btn" onClick={handleCancel} disabled={isSaving}>
+                        <button type="button" className="yt-btn-cancel" onClick={handleCancel} disabled={isSaving}>
                             Cancel
                         </button>
-                        <button type="button" className="primary-btn" onClick={handleSave} disabled={isSaving}>
+                        <button type="button" className="yt-btn-save" onClick={handleSave} disabled={isSaving}>
                             {isSaving ? (
-                                <><i className="fas fa-spinner fa-spin" style={{ marginRight: '6px' }}></i> Saving...</>
+                                <><i className="fas fa-spinner fa-spin"></i> Saving...</>
                             ) : (
-                                <><i className="fas fa-save" style={{ marginRight: '6px' }}></i> {mode === 'edit' ? 'Save Changes' : 'Save Course'}</>
+                                <><i className="fas fa-save"></i> {mode === 'edit' ? 'Save Changes' : 'Save Course'}</>
                             )}
                         </button>
                     </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 }
