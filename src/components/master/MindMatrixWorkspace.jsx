@@ -310,7 +310,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
         const item = addedItemMap.get(itemId);
         if (item && item.bucket !== targetBucket) {
             if (targetBucket === MIND_MATRIX_BUCKETS.COMPLETED) {
-                showToast(`"${item.topicName}" moved to Completed Checklist`);
+                showToast(`"${item.topicName}" moved to Doing`);
             } else if (targetBucket === MIND_MATRIX_BUCKETS.LOW_PRIORITY) {
                 showToast(`"${item.topicName}" moved to Low Priority`);
             } else {
@@ -976,7 +976,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                                 </h3>
                                 <span className="mm-count-chip">{activeItems.length}</span>
                                 <span className="mm-zone-subtitle">
-                                    Drag cards to Completed Checklist or Low Priority
+                                    Drag cards to Doing or Low Priority
                                 </span>
                             </div>
 
@@ -1021,7 +1021,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                             <div className="mm-zone-header">
                                 <h3 className="mm-zone-title" style={{ color: '#34d399' }}>
                                     <i className="fas fa-check-double" style={{ color: '#10b981' }}></i>
-                                    Completed Checklist
+                                    Doing
                                 </h3>
                                 <span className="mm-zone-subtitle">
                                     <strong>{completedItems.length}</strong> done &bull; {formatCompactDuration(stats.completedKnownSeconds)}
@@ -1031,7 +1031,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                                 {completedItems.length === 0 ? (
                                     <div className="mm-empty-drop-hint">
                                         <i className="fas fa-check-circle" style={{ color: '#10b981' }}></i>
-                                        <span>Drag finished topics here to mark them completed in Mind Matrix.</span>
+                                        <span>Drag active topics here to put them in Doing.</span>
                                         <span style={{ fontSize: '0.73rem', opacity: 0.78 }}>
                                             (Does not overwrite individual video playback checkboxes.)
                                         </span>
