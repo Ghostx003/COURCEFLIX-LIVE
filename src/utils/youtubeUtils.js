@@ -157,12 +157,153 @@ export function parseYouTubeUrlsFromText(text) {
     return { valid, invalid };
 }
 
+const ytBrowserDurationCache = new Map();
+let ytDurationApiPromise = null;
+
+function ensureYouTubeAPIForProbe() {
+    if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+    if (window.YT && typeof window.YT.Player === 'function') {
+        return Promise.resolve(window.YT);
+    }
+    if (ytDurationApiPromise) return ytDurationApiPromise;
+
+    ytDurationApiPromise = new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => {
+            ytDurationApiPromise = null;
+            reject(new Error('YT API timeout'));
+        }, 12000);
+
+        const prevReady = window.onYouTubeIframeAPIReady;
+        window.onYouTubeIframeAPIReady = () => {
+            clearTimeout(timeout);
+            if (typeof prevReady === 'function') {
+                try { prevReady(); } catch {}
+            }
+            if (window.YT && typeof window.YT.Player === 'function') {
+                resolve(window.YT);
+            } else {
+                ytDurationApiPromise = null;
+                reject(new Error('YT Player unavailable'));
+            }
+        };
+
+        if (!document.querySelector('script[src*="youtube.com/iframe_api"]')) {
+            const tag = document.createElement('script');
+            tag.src = 'https://www.youtube.com/iframe_api';
+            tag.async = true;
+            tag.onerror = () => {
+                clearTimeout(timeout);
+                ytDurationApiPromise = null;
+                reject(new Error('YT script failed'));
+            };
+            document.head.appendChild(tag);
+        }
+    });
+    return ytDurationApiPromise;
+}
+
 /**
- * Fetches YouTube video title and channel name via YouTube's public oEmbed endpoint.
- * Gracefully returns null if offline, blocked, or unembeddable.
- * @param {string} videoId
- * @param {number} [timeoutMs=4500]
- * @returns {Promise<{ title: string, authorName: string, thumbnailUrl: string } | null>}
+ * Pure browser-side fallback that reads real YouTube video durations using a
+ * hidden offscreen YT.Player (`cueVideoById`, zero audio, zero autoplay).
+ * Works on static hosting (GitHub Pages / Vercel / Netlify) with no backend.
+ */
+async function probeDurationsViaYouTubeAPI(videoIds = []) {
+    if (typeof window === 'undefined' || typeof document === 'undefined') return {};
+    const result = {};
+    const toProbe = [];
+    for (const vid of videoIds) {
+        if (ytBrowserDurationCache.has(vid)) {
+            result[vid] = ytBrowserDurationCache.get(vid);
+        } else {
+            toProbe.push(vid);
+        }
+    }
+    if (toProbe.length === 0) return result;
+
+    let YT;
+    try {
+        YT = await ensureYouTubeAPIForProbe();
+    } catch {
+        return result;
+    }
+
+    const holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;';
+    const target = document.createElement('div');
+    holder.appendChild(target);
+    document.body.appendChild(holder);
+
+    let player = null;
+    try {
+        let onErr = null;
+        await new Promise((resolve) => {
+            const readyTimer = setTimeout(resolve, 6000);
+            player = new YT.Player(target, {
+                width: '1',
+                height: '1',
+                host: 'https://www.youtube.com',
+                playerVars: { autoplay: 0, controls: 0, mute: 1 },
+                events: {
+                    onReady: () => {
+                        clearTimeout(readyTimer);
+                        resolve();
+                    },
+                    onError: () => {
+                        if (typeof onErr === 'function') onErr();
+                    }
+                }
+            });
+        });
+
+        if (player && typeof player.cueVideoById === 'function') {
+            for (const vid of toProbe) {
+                const secs = await new Promise((resolve) => {
+                    let done = false;
+                    const finish = (val) => {
+                        if (done) return;
+                        done = true;
+                        clearInterval(poll);
+                        clearTimeout(maxWait);
+                        onErr = null;
+                        resolve(val);
+                    };
+                    onErr = () => finish(0);
+                    const maxWait = setTimeout(() => finish(0), 3500);
+                    try {
+                        player.cueVideoById(vid);
+                    } catch {
+                        finish(0);
+                        return;
+                    }
+                    const poll = setInterval(() => {
+                        try {
+                            const d = Number(player.getDuration?.()) || 0;
+                            if (d > 0) finish(Math.round(d));
+                        } catch {}
+                    }, 120);
+                });
+                if (secs > 0) {
+                    ytBrowserDurationCache.set(vid, secs);
+                    result[vid] = secs;
+                }
+            }
+        }
+    } catch {
+        // Ignore probe failures cleanly
+    } finally {
+        try {
+            if (player && typeof player.destroy === 'function') player.destroy();
+        } catch {}
+        holder.remove();
+    }
+
+    return result;
+}
+
+/**
+ * Fetches real YouTube video durations (in seconds).
+ * Uses `/api/youtube/durations` when the local Tailscale server plugin is running,
+ * and seamlessly falls back to a hidden offscreen YouTube IFrame probe on static deployments.
  */
 export async function fetchYouTubeDurations(videoIds = [], timeoutMs = 15000) {
     const cleanIds = Array.from(new Set(
@@ -172,25 +313,45 @@ export async function fetchYouTubeDurations(videoIds = [], timeoutMs = 15000) {
     ));
     if (cleanIds.length === 0) return {};
 
-    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
-    try {
-        const res = await fetch('/api/youtube/durations', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ videoIds: cleanIds }),
-            signal: controller ? controller.signal : undefined
-        });
-        if (!res.ok) return {};
-        const data = await res.json();
-        return (data && typeof data.durations === 'object') ? data.durations : {};
-    } catch {
-        return {};
-    } finally {
-        if (timer) clearTimeout(timer);
+    const serverAvailable = typeof window === 'undefined'
+        || (window.__courseflixServerAvailable !== false && !window.__ytDurationEndpointMissing);
+
+    if (serverAvailable) {
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+        try {
+            const res = await fetch('/api/youtube/durations', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ videoIds: cleanIds }),
+                signal: controller ? controller.signal : undefined
+            });
+            if (res.status === 404 && typeof window !== 'undefined') {
+                window.__ytDurationEndpointMissing = true;
+            } else if (res.ok) {
+                const data = await res.json();
+                const durations = (data && typeof data.durations === 'object') ? data.durations : {};
+                if (Object.keys(durations).length > 0) {
+                    return durations;
+                }
+            }
+        } catch {
+            // Fall through to browser probe
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
     }
+
+    return probeDurationsViaYouTubeAPI(cleanIds);
 }
 
+/**
+ * Fetches YouTube video title and channel name via YouTube's public oEmbed endpoint.
+ * Gracefully returns null if offline, blocked, or unembeddable.
+ * @param {string} videoId
+ * @param {number} [timeoutMs=4500]
+ * @returns {Promise<{ title: string, authorName: string, thumbnailUrl: string } | null>}
+ */
 export async function fetchYouTubeVideoMeta(videoId, timeoutMs = 4500) {
     if (!videoId || !VIDEO_ID_REGEX.test(videoId)) return null;
     const watchUrl = getYouTubeWatchUrl(videoId);
