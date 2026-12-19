@@ -67,7 +67,7 @@ function getYouTubeErrorMessage(code) {
 }
 
 const YT_SPEED_KEY = 'courseflix_yt_playback_rate';
-const YT_SPEED_STEP = 0.1;
+const YT_SUPPORTED_STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3, 3.5, 4];
 const YT_MIN_SPEED = 0.25;
 const YT_MAX_TARGET_SPEED = 4.0;
 
@@ -88,6 +88,7 @@ export default function YouTubePlayer() {
     const progressTimerRef = useRef(null);
     const activeMetaRef = useRef({ course: null, lecture: null, videoId: null });
     const speedRef = useRef(readSavedYtSpeed());
+    const lastRequestedRef = useRef(speedRef.current);
 
     const [isVisible, setIsVisible] = useState(false);
     const [errorInfo, setErrorInfo] = useState(null); // { code, message, videoId }
@@ -98,12 +99,25 @@ export default function YouTubePlayer() {
         if (!Number.isFinite(parsed) || parsed <= 0) return speedRef.current;
 
         const target = parseFloat(Math.min(YT_MAX_TARGET_SPEED, Math.max(YT_MIN_SPEED, parsed)).toFixed(2));
+        lastRequestedRef.current = target;
         const player = playerRef.current;
         if (player && readyRef.current && typeof player.setPlaybackRate === 'function') {
             try {
-                // Pass requested rate directly without clamping to getAvailablePlaybackRates()
-                // so YouTube Premium accounts can apply speeds above 2x (up to 4x) when allowed.
                 player.setPlaybackRate(target);
+                // Verify whether YouTube's embedded player actually honored > 2x
+                if (target > 2 && typeof player.getPlaybackRate === 'function') {
+                    setTimeout(() => {
+                        try {
+                            const actual = Number(player.getPlaybackRate()) || 0;
+                            if (actual > 0 && actual + 0.05 < target && lastRequestedRef.current === target) {
+                                speedRef.current = actual;
+                                if (typeof window.showToast === 'function') {
+                                    window.showToast(`YouTube embed capped speed at ${actual}x (open on YouTube for 3x/4x)`, true);
+                                }
+                            }
+                        } catch {}
+                    }, 220);
+                }
             } catch {}
         }
 
@@ -410,8 +424,32 @@ export default function YouTubePlayer() {
     }, []);
 
     const stepPlaybackRate = useCallback((direction) => {
-        const nextTarget = parseFloat((speedRef.current + (direction * YT_SPEED_STEP)).toFixed(2));
-        return applyPlaybackRate(nextTarget, true);
+        // Merge any rates reported by YouTube with our discrete ladder up to 4x
+        // so pressing C never gets stuck at 1.0x (1.1x gets snapped back to 1.0x by YouTube!).
+        let ladder = [...YT_SUPPORTED_STEPS];
+        const player = playerRef.current;
+        if (player && readyRef.current && typeof player.getAvailablePlaybackRates === 'function') {
+            try {
+                const avail = player.getAvailablePlaybackRates();
+                if (Array.isArray(avail) && avail.length > 0) {
+                    ladder = Array.from(new Set([...avail, ...YT_SUPPORTED_STEPS])).sort((a, b) => a - b);
+                }
+            } catch {}
+        }
+        const curr = speedRef.current || 1;
+        let nextRate = curr;
+        if (direction > 0) {
+            nextRate = ladder.find(r => r > curr + 0.01) ?? ladder[ladder.length - 1];
+        } else {
+            for (let i = ladder.length - 1; i >= 0; i--) {
+                if (ladder[i] < curr - 0.01) {
+                    nextRate = ladder[i];
+                    break;
+                }
+            }
+            if (nextRate === curr) nextRate = ladder[0];
+        }
+        return applyPlaybackRate(nextRate, true);
     }, [applyPlaybackRate]);
 
     // Expose imperative bridge for legacy.js and playerLifecycleService.js

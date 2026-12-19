@@ -81,10 +81,12 @@ export default function App() {
           return;
         }
 
+        const ytContainer = document.getElementById('youtube-player-container');
         const isYtActive = !!(
-          window.__courseflixYouTubePlayer &&
-          typeof window.__courseflixYouTubePlayer.isActive === 'function' &&
-          window.__courseflixYouTubePlayer.isActive()
+          (ytContainer && !ytContainer.classList.contains('hidden')) ||
+          (window.__courseflixYouTubePlayer &&
+            typeof window.__courseflixYouTubePlayer.isActive === 'function' &&
+            window.__courseflixYouTubePlayer.isActive())
         );
 
         // X (Decrease Speed) - control YouTube IFrame API when YouTube is active, else local video
