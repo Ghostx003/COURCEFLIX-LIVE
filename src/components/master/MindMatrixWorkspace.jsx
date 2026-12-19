@@ -76,6 +76,25 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
     const [nowMs, setNowMs] = useState(() => Date.now());
     const deadlineWidgetRef = useRef(null);
 
+    // Collapsible left picker panels (Subjects + Topics)
+    const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(() => {
+        try {
+            return localStorage.getItem('courseflix_mind_matrix_sidebar_collapsed') === 'true';
+        } catch {
+            return false;
+        }
+    });
+
+    const toggleSidebarCollapsed = useCallback(() => {
+        setIsSidebarCollapsed(prev => {
+            const next = !prev;
+            try {
+                localStorage.setItem('courseflix_mind_matrix_sidebar_collapsed', String(next));
+            } catch {}
+            return next;
+        });
+    }, []);
+
     // Sync state from external updates / storage events
     useEffect(() => {
         const handleUpdate = () => setMatrixState(loadMindMatrixState());
@@ -738,15 +757,55 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
             </div>
 
             {/* Main 3-Column Interactive Workspace */}
-            <div className="mm-workspace-grid">
-                {/* COLUMN 1: SUBJECTS */}
-                <aside className="mm-panel">
-                    <div className="mm-panel-header">
-                        <h3 className="mm-panel-title">
-                            <i className="fas fa-book"></i> Subjects
-                        </h3>
-                        <span className="mm-count-chip">{catalog.length}</span>
-                    </div>
+            <div className={`mm-workspace-grid ${isSidebarCollapsed ? 'is-sidebar-collapsed' : ''}`}>
+                {isSidebarCollapsed ? (
+                    <aside className="mm-collapsed-rail" aria-label="Collapsed Subjects and Topics panel">
+                        <button
+                            type="button"
+                            className="mm-icon-btn"
+                            onClick={toggleSidebarCollapsed}
+                            title="Expand Subjects & Topics"
+                        >
+                            <i className="fas fa-angles-right"></i>
+                        </button>
+                        <button
+                            type="button"
+                            className="mm-icon-btn"
+                            onClick={openNewCustomTopicModal}
+                            title="Add Custom Topic"
+                            style={{ color: '#c084fc', borderColor: 'rgba(168, 85, 247, 0.35)' }}
+                        >
+                            <i className="fas fa-plus"></i>
+                        </button>
+                        <span
+                            className="mm-rail-label"
+                            onClick={toggleSidebarCollapsed}
+                            title="Click to expand Subjects & Topics"
+                        >
+                            Subjects &amp; Topics
+                        </span>
+                    </aside>
+                ) : (
+                    <>
+                        {/* COLUMN 1: SUBJECTS */}
+                        <aside className="mm-panel">
+                            <div className="mm-panel-header">
+                                <h3 className="mm-panel-title">
+                                    <i className="fas fa-book"></i> Subjects
+                                </h3>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                                    <span className="mm-count-chip">{catalog.length}</span>
+                                    <button
+                                        type="button"
+                                        className="mm-icon-btn"
+                                        style={{ width: '26px', height: '26px', fontSize: '0.72rem' }}
+                                        onClick={toggleSidebarCollapsed}
+                                        title="Minimize Subjects & Topics to side"
+                                    >
+                                        <i className="fas fa-angles-left"></i>
+                                    </button>
+                                </div>
+                            </div>
                     <div className="mm-panel-search">
                         <input
                             type="text"
@@ -890,6 +949,8 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                         )}
                     </div>
                 </aside>
+                    </>
+                )}
 
                 {/* COLUMN 3: CENTRAL WORKSPACE + COMPLETED CHECKLIST + LOW PRIORITY */}
                 <div className="mm-board-column">
@@ -900,6 +961,15 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                     >
                         <div className="mm-zone-header">
                             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                                <button
+                                    type="button"
+                                    className="mm-collapse-toggle-btn"
+                                    onClick={toggleSidebarCollapsed}
+                                    title={isSidebarCollapsed ? 'Show Subjects & Topics' : 'Minimize Subjects & Topics to side'}
+                                >
+                                    <i className={`fas ${isSidebarCollapsed ? 'fa-angles-right' : 'fa-angles-left'}`}></i>
+                                    {isSidebarCollapsed ? 'Show Subjects' : 'Minimize Side'}
+                                </button>
                                 <h3 className="mm-zone-title">
                                     <i className="fas fa-brain" style={{ color: 'var(--accent-primary)' }}></i>
                                     Active Topics
