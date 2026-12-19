@@ -66,6 +66,18 @@ function getYouTubeErrorMessage(code) {
     }
 }
 
+const YT_SPEED_KEY = 'courseflix_yt_playback_rate';
+const FALLBACK_YT_RATES = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+function readSavedYtSpeed() {
+    try {
+        const val = parseFloat(localStorage.getItem(YT_SPEED_KEY) || '1');
+        return Number.isFinite(val) && val > 0 ? val : 1;
+    } catch {
+        return 1;
+    }
+}
+
 export default function YouTubePlayer() {
     const mountRef = useRef(null);
     const playerRef = useRef(null);
@@ -73,10 +85,47 @@ export default function YouTubePlayer() {
     const pendingVideoRef = useRef(null);
     const progressTimerRef = useRef(null);
     const activeMetaRef = useRef({ course: null, lecture: null, videoId: null });
+    const speedRef = useRef(readSavedYtSpeed());
 
     const [isVisible, setIsVisible] = useState(false);
     const [errorInfo, setErrorInfo] = useState(null); // { code, message, videoId }
     const [isLoading, setIsLoading] = useState(false);
+    const [playbackRate, setPlaybackRateState] = useState(() => readSavedYtSpeed());
+    const [availableRates, setAvailableRates] = useState(FALLBACK_YT_RATES);
+    const [showSpeedBar, setShowSpeedBar] = useState(false);
+
+    const applyPlaybackRate = useCallback((rate, savePref = true) => {
+        const parsed = parseFloat(rate);
+        if (!Number.isFinite(parsed) || parsed <= 0) return speedRef.current;
+
+        const clamped = Math.min(2, Math.max(0.25, parsed));
+        let finalRate = clamped;
+        const player = playerRef.current;
+        if (player && readyRef.current) {
+            try {
+                const avail = typeof player.getAvailablePlaybackRates === 'function'
+                    ? player.getAvailablePlaybackRates()
+                    : null;
+                if (Array.isArray(avail) && avail.length > 0) {
+                    setAvailableRates(avail);
+                    // Snap to closest supported YouTube rate
+                    finalRate = avail.reduce((best, r) =>
+                        Math.abs(r - clamped) < Math.abs(best - clamped) ? r : best
+                    , avail[0]);
+                }
+                if (typeof player.setPlaybackRate === 'function') {
+                    player.setPlaybackRate(finalRate);
+                }
+            } catch {}
+        }
+
+        speedRef.current = finalRate;
+        setPlaybackRateState(finalRate);
+        if (savePref) {
+            try { localStorage.setItem(YT_SPEED_KEY, String(finalRate)); } catch {}
+        }
+        return finalRate;
+    }, []);
 
     const stopProgressTimer = useCallback(() => {
         if (progressTimerRef.current) {
@@ -218,6 +267,17 @@ export default function YouTubePlayer() {
                     onReady: (ev) => {
                         readyRef.current = true;
                         setIsLoading(false);
+                        try {
+                            const avail = typeof ev.target.getAvailablePlaybackRates === 'function'
+                                ? ev.target.getAvailablePlaybackRates()
+                                : null;
+                            if (Array.isArray(avail) && avail.length > 0) {
+                                setAvailableRates(avail);
+                            }
+                            if (typeof ev.target.setPlaybackRate === 'function') {
+                                ev.target.setPlaybackRate(speedRef.current);
+                            }
+                        } catch {}
                         if (pendingVideoRef.current) {
                             const pending = pendingVideoRef.current;
                             pendingVideoRef.current = null;
@@ -230,12 +290,31 @@ export default function YouTubePlayer() {
                         }
                         resolve(ev.target);
                     },
+                    onPlaybackRateChange: (ev) => {
+                        const next = Number(ev.data);
+                        if (Number.isFinite(next) && next > 0) {
+                            speedRef.current = next;
+                            setPlaybackRateState(next);
+                            try { localStorage.setItem(YT_SPEED_KEY, String(next)); } catch {}
+                        }
+                    },
                     onStateChange: async (ev) => {
                         if (!window.YT || !window.YT.PlayerState) return;
                         const state = ev.data;
                         if (state === window.YT.PlayerState.PLAYING) {
                             setIsLoading(false);
                             setErrorInfo(null);
+                            try {
+                                const avail = typeof ev.target.getAvailablePlaybackRates === 'function'
+                                    ? ev.target.getAvailablePlaybackRates()
+                                    : null;
+                                if (Array.isArray(avail) && avail.length > 0) {
+                                    setAvailableRates(avail);
+                                }
+                                if (typeof ev.target.setPlaybackRate === 'function' && ev.target.getPlaybackRate?.() !== speedRef.current) {
+                                    ev.target.setPlaybackRate(speedRef.current);
+                                }
+                            } catch {}
                             startProgressTimer();
                         } else if (state === window.YT.PlayerState.PAUSED) {
                             stopProgressTimer();
@@ -356,6 +435,15 @@ export default function YouTubePlayer() {
         return 0;
     }, []);
 
+    const stepPlaybackRate = useCallback((direction) => {
+        const rates = availableRates.length > 0 ? availableRates : FALLBACK_YT_RATES;
+        const currIdx = rates.reduce((bestIdx, r, idx) =>
+            Math.abs(r - speedRef.current) < Math.abs(rates[bestIdx] - speedRef.current) ? idx : bestIdx
+        , 0);
+        const nextIdx = Math.min(rates.length - 1, Math.max(0, currIdx + direction));
+        return applyPlaybackRate(rates[nextIdx], true);
+    }, [availableRates, applyPlaybackRate]);
+
     // Expose imperative bridge for legacy.js and playerLifecycleService.js
     useEffect(() => {
         window.__courseflixYouTubePlayer = {
@@ -364,6 +452,9 @@ export default function YouTubePlayer() {
             stop,
             getCurrentTime,
             getDuration,
+            setPlaybackRate: applyPlaybackRate,
+            getPlaybackRate: () => speedRef.current,
+            stepPlaybackRate,
             isActive: () => isVisible
         };
         return () => {
@@ -372,7 +463,7 @@ export default function YouTubePlayer() {
                 delete window.__courseflixYouTubePlayer;
             }
         };
-    }, [loadVideo, pause, stop, getCurrentTime, getDuration, isVisible, stopProgressTimer]);
+    }, [loadVideo, pause, stop, getCurrentTime, getDuration, applyPlaybackRate, stepPlaybackRate, isVisible, stopProgressTimer]);
 
     const handleMarkComplete = async () => {
         const { lecture } = activeMetaRef.current;
@@ -414,6 +505,87 @@ export default function YouTubePlayer() {
                     height: '100%'
                 }}
             />
+
+            {/* Integrated YouTube Speed Controls (official IFrame API, persisted across playlist) */}
+            {!errorInfo && (
+                <div
+                    onMouseEnter={() => setShowSpeedBar(true)}
+                    onMouseLeave={() => setShowSpeedBar(false)}
+                    style={{
+                        position: 'absolute',
+                        top: '12px',
+                        right: '14px',
+                        zIndex: 18,
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        padding: '4px 6px',
+                        borderRadius: '999px',
+                        background: 'rgba(10, 14, 22, 0.82)',
+                        border: '1px solid rgba(255, 255, 255, 0.14)',
+                        backdropFilter: 'blur(8px)',
+                        opacity: showSpeedBar ? 1 : 0.72,
+                        transition: 'opacity 0.2s ease'
+                    }}
+                >
+                    {showSpeedBar ? (
+                        <>
+                            {availableRates.filter(r => r >= 1).map(rate => (
+                                <button
+                                    key={rate}
+                                    type="button"
+                                    onClick={() => applyPlaybackRate(rate, true)}
+                                    style={{
+                                        border: 'none',
+                                        borderRadius: '999px',
+                                        padding: '3px 8px',
+                                        fontSize: '0.73rem',
+                                        fontWeight: 700,
+                                        cursor: 'pointer',
+                                        background: Math.abs(playbackRate - rate) < 0.01 ? 'var(--accent-primary, #ef4444)' : 'transparent',
+                                        color: Math.abs(playbackRate - rate) < 0.01 ? '#fff' : '#cbd5e1'
+                                    }}
+                                >
+                                    {rate}x
+                                </button>
+                            ))}
+                            <span
+                                title="YouTube's embedded iframe player caps API speed at 2x (browser Same-Origin Policy blocks parent pages from forcing >2x). For 2.5x–3x, open on YouTube or use an extension with all-frames access on youtube.com embeds."
+                                style={{
+                                    fontSize: '0.68rem',
+                                    color: '#94a3b8',
+                                    padding: '0 6px',
+                                    cursor: 'help',
+                                    borderLeft: '1px solid rgba(255,255,255,0.12)'
+                                }}
+                            >
+                                max 2x API
+                            </span>
+                        </>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => setShowSpeedBar(true)}
+                            title="YouTube playback speed (X / C shortcuts supported, persisted across playlist)"
+                            style={{
+                                border: 'none',
+                                background: 'transparent',
+                                color: '#f8fafc',
+                                fontSize: '0.76rem',
+                                fontWeight: 800,
+                                cursor: 'pointer',
+                                padding: '2px 7px',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '5px'
+                            }}
+                        >
+                            <i className="fas fa-tachometer-alt" style={{ color: 'var(--accent-primary, #ef4444)', fontSize: '0.72rem' }}></i>
+                            {playbackRate}x
+                        </button>
+                    )}
+                </div>
+            )}
 
             {isLoading && !errorInfo && (
                 <div

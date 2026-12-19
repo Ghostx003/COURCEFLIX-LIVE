@@ -81,12 +81,23 @@ export default function App() {
           return;
         }
 
-        // X (Decrease Speed by 0.1x) - completely block browser extension advance/rewind at root capture phase
+        const isYtActive = !!(
+          window.__courseflixYouTubePlayer &&
+          typeof window.__courseflixYouTubePlayer.isActive === 'function' &&
+          window.__courseflixYouTubePlayer.isActive()
+        );
+
+        // X (Decrease Speed) - control YouTube IFrame API when YouTube is active, else local video
         if (key === 'x' && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
           if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-          if (videoPlayer) {
+          if (isYtActive && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
+            const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(-1);
+            if (typeof window.showToast === 'function') {
+              window.showToast(`YouTube Speed: ${newSpeed}x`);
+            }
+          } else if (videoPlayer) {
             let newSpeed = (videoPlayer.playbackRate || window.activePlaybackRate || 1.0) - 0.1;
             if (newSpeed < 0.1) newSpeed = 0.1;
             newSpeed = parseFloat(newSpeed.toFixed(2));
@@ -101,12 +112,17 @@ export default function App() {
           return;
         }
 
-        // C (Increase Speed by 0.1x) - completely block browser extension advance/rewind at root capture phase
+        // C (Increase Speed) - control YouTube IFrame API when YouTube is active, else local video
         if (key === 'c' && !e.ctrlKey && !e.metaKey) {
           e.preventDefault();
           e.stopPropagation();
           if (e.stopImmediatePropagation) e.stopImmediatePropagation();
-          if (videoPlayer) {
+          if (isYtActive && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
+            const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(1);
+            if (typeof window.showToast === 'function') {
+              window.showToast(`YouTube Speed: ${newSpeed}x${newSpeed >= 2 ? ' (YouTube API max)' : ''}`);
+            }
+          } else if (videoPlayer) {
             let newSpeed = (videoPlayer.playbackRate || window.activePlaybackRate || 1.0) + 0.1;
             if (newSpeed > 5.0) newSpeed = 5.0;
             newSpeed = parseFloat(newSpeed.toFixed(2));
@@ -141,7 +157,8 @@ export default function App() {
             }
             return;
           }
-          if (key === 'd' || key === 'v' || key === 'r' || key === 'g') {
+          // Let extension shortcuts pass through while watching YouTube embeds
+          if (!isYtActive && (key === 'd' || key === 'v' || key === 'r' || key === 'g')) {
             e.preventDefault();
             e.stopPropagation();
             if (e.stopImmediatePropagation) e.stopImmediatePropagation();
