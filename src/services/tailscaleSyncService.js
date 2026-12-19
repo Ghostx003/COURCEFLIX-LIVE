@@ -10,6 +10,7 @@ const SHARED_KEYS = [
     'courseflix_master_subject_topics',
     'courseflix_master_playlist',
     'courseflix_master_playlists',
+    'courseflix_mind_matrix_state',
     'courseflix_completion_groups',
     'dDayDate',
     'courseflix_hide_ignored',
