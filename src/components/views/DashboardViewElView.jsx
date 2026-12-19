@@ -126,11 +126,7 @@ export default function DashboardViewElView() {
             delete viewEl.dataset.resumePath;
         }
 
-        if (course.isYouTubeCourse || course.courseType === 'youtube') {
-            if (typeof window.playLectureFromAnywhere === 'function') {
-                window.playLectureFromAnywhere(course.id, null);
-            }
-        } else if (course.isSplitView && course.isLinked) {
+        if (course.isSplitView && course.isLinked) {
             if (typeof window.renderSubcourseView === 'function') {
                 window.renderSubcourseView(course.id, '');
             }

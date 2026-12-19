@@ -3139,14 +3139,18 @@ window.initCourseFlix = async function() {
             const isYouTubeCourse = !!(currentCourse.isYouTubeCourse || currentCourse.courseType === 'youtube');
             if (isYouTubeCourse) {
                 if (ytSplitBtn) {
-                    ytSplitBtn.classList.remove('hidden');
-                    ytSplitBtn.classList.toggle('active', !!currentCourse.isSplitView);
-                    ytSplitBtn.title = currentCourse.isSplitView ? 'Split by Folder: ON (Click for Continuous Playlist)' : 'Split by Folder: OFF (Click to Group by Folders)';
+                    if (subfolder) {
+                        ytSplitBtn.classList.add('hidden');
+                    } else {
+                        ytSplitBtn.classList.remove('hidden');
+                        ytSplitBtn.classList.toggle('active', !!currentCourse.isSplitView);
+                        ytSplitBtn.title = currentCourse.isSplitView ? 'Split by Folder: ON (Click for Continuous Playlist)' : 'Split by Folder: OFF (Click to Group by Folders)';
+                    }
                 }
                 if (ytEditBtn) ytEditBtn.classList.remove('hidden');
                 const addLectBtn = document.getElementById('add-custom-lectures-btn');
                 if (addLectBtn) addLectBtn.classList.add('hidden');
-                chapterListDiv.classList.toggle('yt-flat-playlist', !currentCourse.isSplitView);
+                chapterListDiv.classList.toggle('yt-flat-playlist', !subfolder && !currentCourse.isSplitView);
 
                 if (!currentCourse.lectures || currentCourse.lectures.length === 0) {
                     const wrapper = document.getElementById('video-wrapper');
@@ -3231,21 +3235,21 @@ window.initCourseFlix = async function() {
             
             let chaptersToDisplay = currentCourse.chapters;
             if (isYouTubeCourse && window.__youtubeUtils && typeof window.__youtubeUtils.buildYouTubeChapters === 'function') {
+                const useFolderChapters = !!subfolder || !!currentCourse.isSplitView;
                 chaptersToDisplay = window.__youtubeUtils.buildYouTubeChapters(
                     currentCourse.ytFolders || [],
                     currentCourse.lectures || [],
-                    !!currentCourse.isSplitView
+                    useFolderChapters
                 );
-                currentCourse.chapters = chaptersToDisplay;
-                subfolder = null;
-                currentSubfolder = null;
+                // Keep course.chapters synced with Split by Folder mode
+                if (!subfolder) {
+                    currentCourse.chapters = chaptersToDisplay;
+                }
             }
 
             if (subfolder) {
-                const filtered = chaptersToDisplay.filter(ch => ch.name === subfolder || ch.name.startsWith(subfolder + '/') || subfolder.startsWith(ch.name + '/'));
-                if (filtered.length > 0) {
-                    chaptersToDisplay = filtered;
-                }
+                const filtered = chaptersToDisplay.filter(ch => ch.name === subfolder || (ch.name && ch.name.startsWith(subfolder + '/')) || (ch.name && subfolder.startsWith(ch.name + '/')));
+                chaptersToDisplay = filtered;
                 courseTitleMenu.textContent = `${currentCourse.title} - ${getSubfolderDisplayName(currentCourse, subfolder)}`;
                 // Only set back view to subcourse-view if we didn't come from doubts, continue, history, or search (preserve those origins)
                 if (originView !== 'doubts-detail-view' && originView !== 'continue-view' && originView !== 'history-view' && originView !== 'search-results-view' && originView !== 'progress-doubts' && originView !== 'intell-view') {
@@ -3273,6 +3277,81 @@ window.initCourseFlix = async function() {
 
             updateMenuProgress(subfolder);
             renderChapterList(chaptersToDisplay, lectureIdToPlay);
+
+            // Auto-backfill real durations for any YouTube video currently showing 0:00
+            if (isYouTubeCourse && window.__youtubeUtils && typeof window.__youtubeUtils.fetchYouTubeDurations === 'function') {
+                const missingVids = (currentCourse.lectures || [])
+                    .filter(l => (!l.duration || l.duration <= 0) && l.videoId)
+                    .map(l => l.videoId);
+                if (missingVids.length > 0 && !currentCourse._ytHydratingDurations) {
+                    const targetCourse = currentCourse;
+                    targetCourse._ytHydratingDurations = true;
+                    window.__youtubeUtils.fetchYouTubeDurations(missingVids).then(async (durations) => {
+                        let changed = false;
+                        if (durations && typeof durations === 'object') {
+                            (targetCourse.lectures || []).forEach(l => {
+                                const d = Number(durations[l.videoId]) || 0;
+                                if (d > 0 && (!l.duration || l.duration <= 0)) {
+                                    l.duration = d;
+                                    changed = true;
+                                }
+                            });
+                            if (changed) {
+                                targetCourse.totalDuration = (targetCourse.lectures || []).reduce((s, l) => s + (l.duration || 0), 0);
+                                targetCourse.updatedAt = Date.now();
+                                if (Array.isArray(targetCourse.chapters)) {
+                                    targetCourse.chapters.forEach(ch => {
+                                        (ch.lectures || []).forEach(l => {
+                                            const d = Number(durations[l.videoId]) || 0;
+                                            if (d > 0 && (!l.duration || l.duration <= 0)) {
+                                                l.duration = d;
+                                            }
+                                        });
+                                    });
+                                }
+                                delete targetCourse._ytHydratingDurations;
+                                delete targetCourse.stats;
+                                delete targetCourse.subCourseStats;
+                                await new Promise(resolve => getStore(STORE_NAME, 'readwrite').put(targetCourse).onsuccess = resolve);
+                                if (typeof window.__courseflixServerAvailable === 'undefined' || window.__courseflixServerAvailable !== false) {
+                                    fetch('/api/sync/course', {
+                                        method: 'POST',
+                                        headers: { 'Content-Type': 'application/json' },
+                                        body: JSON.stringify(targetCourse)
+                                    }).catch(() => {});
+                                }
+                                // Live update sidebar DOM durations if still viewing this course
+                                if (currentCourse && String(currentCourse.id) === String(targetCourse.id)) {
+                                    (targetCourse.lectures || []).forEach(l => {
+                                        if (l.duration > 0) {
+                                            const liEl = chapterListDiv.querySelector(`li[data-lecture-id="${l.id}"]`);
+                                            if (liEl) {
+                                                const durSpan = liEl.querySelector('.lecture-duration');
+                                                if (durSpan) durSpan.textContent = formatTime(l.duration);
+                                            }
+                                        }
+                                    });
+                                    chapterListDiv.querySelectorAll('.chapter').forEach(chDiv => {
+                                        let chSum = 0;
+                                        chDiv.querySelectorAll('li[data-lecture-id]').forEach(liEl => {
+                                            const matched = (targetCourse.lectures || []).find(l => String(l.id) === String(liEl.dataset.lectureId));
+                                            chSum += matched?.duration || 0;
+                                        });
+                                        const chDurSpan = chDiv.querySelector('.chapter-duration');
+                                        if (chDurSpan) chDurSpan.textContent = formatDuration(chSum);
+                                    });
+                                    updateMenuProgress(currentSubfolder);
+                                }
+                                window.dispatchEvent(new CustomEvent('courseflix:data-updated', { detail: { courseId: targetCourse.id } }));
+                                return;
+                            }
+                        }
+                        delete targetCourse._ytHydratingDurations;
+                    }).catch(() => {
+                        delete targetCourse._ytHydratingDurations;
+                    });
+                }
+            }
 
             // Resume logic: try explicit lecture, then last played, then first lecture
             let liToPlay = null;
@@ -4182,7 +4261,7 @@ window.initCourseFlix = async function() {
                     const notif = document.getElementById('custom-bookmark-notification');
                     if (notif) notif.classList.add('hidden');
 
-                    addHistoryEntry(currentCourse.id, lectureId, currentCourse.title, lecture.displayName, lecture.duration || 0, null, currentCourse.thumbnail || lecture.thumbnail).catch(console.error);
+                    addHistoryEntry(currentCourse.id, lectureId, currentCourse.title, lecture.displayName, lecture.duration || 0, currentSubfolder || null, currentCourse.thumbnail || lecture.thumbnail).catch(console.error);
 
                     if (window.__courseflixYouTubePlayer && typeof window.__courseflixYouTubePlayer.loadVideo === 'function') {
                         await window.__courseflixYouTubePlayer.loadVideo(currentCourse, lecture, startTime);
@@ -5839,13 +5918,30 @@ window.initCourseFlix = async function() {
             }
 
             if (videoWrapper) videoWrapper.classList.remove('hidden');
-            const chaptersToDisplay = (window.__youtubeUtils && typeof window.__youtubeUtils.buildYouTubeChapters === 'function')
-                ? window.__youtubeUtils.buildYouTubeChapters(updatedCourse.ytFolders || [], updatedCourse.lectures || [], !!updatedCourse.isSplitView)
+            const builtChapters = (window.__youtubeUtils && typeof window.__youtubeUtils.buildYouTubeChapters === 'function')
+                ? window.__youtubeUtils.buildYouTubeChapters(
+                    updatedCourse.ytFolders || [],
+                    updatedCourse.lectures || [],
+                    !!currentSubfolder || !!updatedCourse.isSplitView
+                )
                 : (updatedCourse.chapters || []);
-            updatedCourse.chapters = chaptersToDisplay;
+            if (!currentSubfolder) {
+                updatedCourse.chapters = builtChapters;
+            }
+            const chaptersToDisplay = currentSubfolder
+                ? builtChapters.filter(ch => ch.name === currentSubfolder || (ch.name && ch.name.startsWith(currentSubfolder + '/')))
+                : builtChapters;
+
+            if (splitBtn) {
+                splitBtn.classList.toggle('hidden', !!currentSubfolder);
+            }
+            chapterListDiv.classList.toggle('yt-flat-playlist', !currentSubfolder && !updatedCourse.isSplitView);
+            courseTitleMenu.textContent = currentSubfolder
+                ? `${updatedCourse.title} - ${getSubfolderDisplayName(updatedCourse, currentSubfolder)}`
+                : updatedCourse.title;
 
             renderChapterList(chaptersToDisplay, activeLectureId);
-            updateMenuProgress(null);
+            updateMenuProgress(currentSubfolder);
 
             const stillExists = activeLectureId
                 ? chapterListDiv.querySelector(`li[data-lecture-id="${activeLectureId}"]`)
