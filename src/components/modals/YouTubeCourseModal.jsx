@@ -8,6 +8,7 @@ import {
     generateYouTubeId,
     createYouTubeVideoItem,
     fetchYouTubeVideoMeta,
+    fetchYouTubeDurations,
     getYouTubeThumbnailUrl,
     extractYouTubeEditorState,
     buildYouTubeCoursePayload
@@ -269,6 +270,20 @@ export default function YouTubeCourseModal() {
                     };
                 }));
             });
+        });
+
+        // Background fetch real durations for newly added videos via server endpoint
+        fetchYouTubeDurations(addedItems.map(i => i.videoId)).then(durations => {
+            if (!isMountedRef.current || !durations) return;
+            const hasAny = Object.keys(durations).length > 0;
+            if (!hasAny) return;
+            setYtVideos(prev => prev.map(v => {
+                const dur = Number(durations[v.videoId]) || 0;
+                if (dur > 0 && (!v.duration || v.duration <= 0)) {
+                    return { ...v, duration: dur };
+                }
+                return v;
+            }));
         });
 
         return true;

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { getLectureProgress, saveLectureProgress } from '../../services/progressService.js';
 import { saveCourse } from '../../services/courseService.js';
 import { extractYouTubeVideoId, getYouTubeWatchUrl } from '../../utils/youtubeUtils.js';
+import { formatTime, formatDuration } from '../../services/utils.js';
 
 let ytApiPromise = null;
 
@@ -111,7 +112,33 @@ export default function YouTubePlayer() {
                 if (target) target.duration = duration;
                 course.totalDuration = course.lectures.reduce((sum, l) => sum + (l.duration || 0), 0);
             }
+            if (Array.isArray(course.chapters)) {
+                course.chapters.forEach(ch => {
+                    const chLec = (ch.lectures || []).find(l => String(l.id) === String(lecture.id));
+                    if (chLec) chLec.duration = duration;
+                });
+            }
+            // Live update sidebar row & chapter duration immediately
+            const li = document.querySelector(`#chapter-list li[data-lecture-id="${lecture.id}"]`);
+            if (li) {
+                const durEl = li.querySelector('.lecture-duration');
+                if (durEl) durEl.textContent = formatTime(duration);
+                const chDiv = li.closest('.chapter');
+                if (chDiv) {
+                    const chName = chDiv.dataset.chapterName;
+                    const chObj = (course.chapters || []).find(c => c.name === chName);
+                    const chSum = chObj
+                        ? (chObj.lectures || []).reduce((s, l) => s + (l.duration || 0), 0)
+                        : [...chDiv.querySelectorAll('li')].reduce((s, el) => {
+                            const matched = (course.lectures || []).find(l => String(l.id) === String(el.dataset.lectureId));
+                            return s + (matched?.duration || 0);
+                        }, 0);
+                    const chDurEl = chDiv.querySelector('.chapter-duration');
+                    if (chDurEl) chDurEl.textContent = formatDuration(chSum);
+                }
+            }
             saveCourse(course).catch(() => {});
+            window.dispatchEvent(new CustomEvent('courseflix:data-updated', { detail: { courseId: course.id } }));
         }
 
         const existing = getLectureProgress(course.id, lecture.id);

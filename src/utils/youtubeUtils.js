@@ -164,6 +164,33 @@ export function parseYouTubeUrlsFromText(text) {
  * @param {number} [timeoutMs=4500]
  * @returns {Promise<{ title: string, authorName: string, thumbnailUrl: string } | null>}
  */
+export async function fetchYouTubeDurations(videoIds = [], timeoutMs = 15000) {
+    const cleanIds = Array.from(new Set(
+        (Array.isArray(videoIds) ? videoIds : [])
+            .map(id => String(id || '').trim())
+            .filter(id => VIDEO_ID_REGEX.test(id))
+    ));
+    if (cleanIds.length === 0) return {};
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        const res = await fetch('/api/youtube/durations', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ videoIds: cleanIds }),
+            signal: controller ? controller.signal : undefined
+        });
+        if (!res.ok) return {};
+        const data = await res.json();
+        return (data && typeof data.durations === 'object') ? data.durations : {};
+    } catch {
+        return {};
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
 export async function fetchYouTubeVideoMeta(videoId, timeoutMs = 4500) {
     if (!videoId || !VIDEO_ID_REGEX.test(videoId)) return null;
     const watchUrl = getYouTubeWatchUrl(videoId);
@@ -494,6 +521,7 @@ if (typeof window !== 'undefined') {
         getYouTubeEmbedUrl,
         getYouTubeThumbnailUrl,
         getYouTubeCourseThumbnail,
+        fetchYouTubeDurations,
         buildYouTubeChapters,
         extractYouTubeEditorState,
         buildYouTubeCoursePayload

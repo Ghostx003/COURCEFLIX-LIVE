@@ -813,6 +813,83 @@ export function tailscaleSyncPlugin() {
                     }
                 }
 
+                // 8c. POST /api/youtube/durations - Fetch real video durations (seconds) from YouTube watch pages
+                if (url.pathname === '/api/youtube/durations' && req.method === 'POST') {
+                    const body = await getJsonBody();
+                    const rawIds = Array.isArray(body?.videoIds) ? body.videoIds : [];
+                    const videoIdRe = /^[a-zA-Z0-9_-]{11}$/;
+                    const uniqueIds = Array.from(new Set(rawIds.map(id => String(id || '').trim()).filter(id => videoIdRe.test(id)))).slice(0, 60);
+
+                    if (!globalThis.__ytDurationCache) {
+                        globalThis.__ytDurationCache = new Map();
+                    }
+                    const cache = globalThis.__ytDurationCache;
+                    const durations = {};
+                    const missing = [];
+
+                    for (const vid of uniqueIds) {
+                        if (cache.has(vid)) {
+                            durations[vid] = cache.get(vid);
+                        } else {
+                            missing.push(vid);
+                        }
+                    }
+
+                    const parseIsoDuration = (iso) => {
+                        const m = String(iso || '').match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+                        if (!m) return 0;
+                        return (parseInt(m[1] || '0', 10) * 3600) + (parseInt(m[2] || '0', 10) * 60) + parseInt(m[3] || '0', 10);
+                    };
+
+                    const fetchOneDuration = async (vid) => {
+                        const controller = new AbortController();
+                        const timer = setTimeout(() => controller.abort(), 8000);
+                        try {
+                            const r = await fetch(`https://www.youtube.com/watch?v=${vid}`, {
+                                headers: {
+                                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                                    'Accept-Language': 'en-US,en;q=0.9'
+                                },
+                                signal: controller.signal
+                            });
+                            if (!r.ok) return 0;
+                            const html = await r.text();
+                            let secs = 0;
+                            const mLen = html.match(/"lengthSeconds":"(\d+)"/);
+                            if (mLen) secs = parseInt(mLen[1], 10) || 0;
+                            if (!secs) {
+                                const mMs = html.match(/"approxDurationMs":"(\d+)"/);
+                                if (mMs) secs = Math.round((parseInt(mMs[1], 10) || 0) / 1000);
+                            }
+                            if (!secs) {
+                                const mIso = html.match(/itemprop="duration" content="(PT[^"]+)"/);
+                                if (mIso) secs = parseIsoDuration(mIso[1]);
+                            }
+                            if (secs > 0) {
+                                cache.set(vid, secs);
+                            }
+                            return secs;
+                        } catch {
+                            return 0;
+                        } finally {
+                            clearTimeout(timer);
+                        }
+                    };
+
+                    // Fetch in polite batches of 6 in parallel
+                    for (let i = 0; i < missing.length; i += 6) {
+                        const batch = missing.slice(i, i + 6);
+                        const results = await Promise.all(batch.map(async vid => [vid, await fetchOneDuration(vid)]));
+                        for (const [vid, secs] of results) {
+                            if (secs > 0) durations[vid] = secs;
+                        }
+                    }
+
+                    res.setHeader('Content-Type', 'application/json');
+                    res.end(JSON.stringify({ durations }));
+                    return;
+                }
+
                 // 8b. Shared App State (localStorage keys: goals, settings, logs, etc.): GET and POST /api/state
                 if (url.pathname === '/api/state') {
                     if (!catalog.appState) catalog.appState = {};
