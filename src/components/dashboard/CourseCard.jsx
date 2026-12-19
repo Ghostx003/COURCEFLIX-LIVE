@@ -1,12 +1,14 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { formatDuration } from '../../services/utils.js';
 import { calculateCourseProgress } from '../../services/progressService.js';
+import { getYouTubeCourseThumbnail } from '../../utils/youtubeUtils.js';
 
 export default function CourseCard({
     course,
     progressMap,
     sortPref = 'custom',
     onEnterCourse,
+    onEditCourse,
     onRefreshCourse,
     onRelocateCourse,
     onRemoveCourse,
@@ -82,7 +84,10 @@ export default function CourseCard({
     };
 
     const isDraggable = sortPref === 'custom';
-    const thumbUrl = course.thumbnail || (course.thumbnailFilename ? `/api/thumbnails/${course.thumbnailFilename}` : null);
+    const isYouTube = !!(course.isYouTubeCourse || course.courseType === 'youtube');
+    const thumbUrl = isYouTube
+        ? getYouTubeCourseThumbnail(course)
+        : (course.thumbnail || (course.thumbnailFilename ? `/api/thumbnails/${course.thumbnailFilename}` : null));
 
     return (
         <div
@@ -103,8 +108,51 @@ export default function CourseCard({
                     if (onUploadThumbnail) onUploadThumbnail(course.id);
                 }}
             >
-                <i className="fas fa-photo-video"></i>
-                {!course.isCustomCourse ? (
+                <i className={isYouTube ? 'fab fa-youtube' : 'fas fa-photo-video'}></i>
+                {isYouTube && (
+                    <span
+                        className="youtube-course-badge"
+                        title="YouTube Course"
+                        style={{
+                            position: 'absolute',
+                            top: '10px',
+                            left: '10px',
+                            background: 'rgba(15, 23, 42, 0.85)',
+                            color: '#f87171',
+                            border: '1px solid rgba(239, 68, 68, 0.45)',
+                            borderRadius: '999px',
+                            padding: '3px 8px',
+                            fontSize: '0.68rem',
+                            fontWeight: '700',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                            backdropFilter: 'blur(6px)',
+                            zIndex: 2,
+                            pointerEvents: 'none'
+                        }}
+                    >
+                        <i className="fab fa-youtube" style={{ color: '#ef4444' }}></i> YouTube
+                    </span>
+                )}
+                {isYouTube ? (
+                    <button
+                        type="button"
+                        className="refresh-custom-course-btn edit-youtube-course-btn"
+                        data-id={course.id}
+                        title="Edit YouTube Course"
+                        onClick={(e) => {
+                            e.stopPropagation();
+                            if (onEditCourse) {
+                                onEditCourse(course.id);
+                            } else {
+                                window.dispatchEvent(new CustomEvent('open-youtube-course-editor', { detail: { courseId: course.id } }));
+                            }
+                        }}
+                    >
+                        <i className="fas fa-pen"></i>
+                    </button>
+                ) : !course.isCustomCourse ? (
                     <>
                         <button
                             type="button"
@@ -262,8 +310,13 @@ export default function CourseCard({
                             <div></div>
                         )}
 
-                        {course.isLinked && !course.isCustomCourse ? (
-                            <label className="split-view-label" title="Show subfolders as separate courses">
+                        {(course.isLinked && !course.isCustomCourse) || isYouTube ? (
+                            <label
+                                className="split-view-label"
+                                title={isYouTube ? 'Organize course sidebar by folders' : 'Show subfolders as separate courses'}
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => e.stopPropagation()}
+                            >
                                 <input
                                     type="checkbox"
                                     className="split-course-cb"
@@ -271,7 +324,7 @@ export default function CourseCard({
                                     checked={!!course.isSplitView}
                                     onChange={(e) => onToggleSplitView ? onToggleSplitView(course.id, e.target.checked) : null}
                                 />
-                                Split by Folders
+                                {isYouTube ? 'Split by Folder' : 'Split by Folders'}
                             </label>
                         ) : null}
                     </div>

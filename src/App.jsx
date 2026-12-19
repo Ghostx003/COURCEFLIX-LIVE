@@ -30,6 +30,7 @@ import CompletionModal from './components/modals/CompletionModal';
 import ModalOverlayModal from './components/modals/ModalOverlayModal';
 import ImportModalOverlayModal from './components/modals/ImportModalOverlayModal';
 import CustomCourseCreatorModal from './components/modals/CustomCourseCreatorModal';
+import YouTubeCourseModal from './components/modals/YouTubeCourseModal';
 import LectureContextMenuModal from './components/modals/LectureContextMenuModal';
 import { initSettingsListeners } from './services/settingsService';
 import { initTabStudyTimer } from './services/tabStudyTimer';
@@ -204,6 +205,7 @@ export default function App() {
           <ModalOverlayModal />
           <ImportModalOverlayModal />
           <CustomCourseCreatorModal />
+          <YouTubeCourseModal />
           <LectureContextMenuModal />
           {/* Remaining fragments */}
           <div id="legacy-fragments">

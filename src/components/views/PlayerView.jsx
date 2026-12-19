@@ -2,6 +2,7 @@ import React, { memo, useEffect, useRef, useState } from 'react';
 import FloatingTimer from './FloatingTimer';
 import MasterPlayerTopicSidebar from '../master/MasterPlayerTopicSidebar';
 import MasterPlayerPlaylistControls from '../master/MasterPlayerPlaylistControls';
+import YouTubePlayer from '../player/YouTubePlayer';
 
 const PlayerView = memo(function PlayerView() {
   const wrapperRef = useRef(null);
@@ -64,7 +65,8 @@ const PlayerView = memo(function PlayerView() {
       e.target.closest('#unmute-btn') ||
       e.target.closest('.bookmark-dot') ||
       e.target.closest('#media-viewer') ||
-      e.target.closest('#mobile-center-play-btn')
+      e.target.closest('#mobile-center-play-btn') ||
+      e.target.closest('#youtube-player-container')
     ) {
       if (e.target.closest('.video-controls-container')) showTouchControls();
       return;
@@ -124,7 +126,8 @@ const PlayerView = memo(function PlayerView() {
       e.target.closest('#unmute-btn') ||
       e.target.closest('.bookmark-dot') ||
       e.target.closest('#media-viewer') ||
-      e.target.closest('#mobile-center-play-btn')
+      e.target.closest('#mobile-center-play-btn') ||
+      e.target.closest('#youtube-player-container')
     ) {
       if (e.target.closest('.video-controls-container')) showTouchControls();
       return;
@@ -165,6 +168,8 @@ const PlayerView = memo(function PlayerView() {
                     <div style={{"display":"flex","gap":"8px","alignItems":"center"}}>
                         <input type="file" id="custom-html-file-input" accept=".html,.htm,.txt" className="hidden" />
                         <button id="add-custom-lectures-btn" className="hidden" style={{"background":"none","border":"none","color":"var(--accent-primary)","cursor":"pointer","fontSize":"0.95rem","fontWeight":"bold","transition":"color 0.2s"}} title="Import HTML File"><i className="fas fa-file-import" style={{"marginRight":"4px"}}></i> Import HTML</button>
+                        <button id="yt-split-folder-btn" className="hidden" style={{"background":"var(--bg-tertiary)","border":"1px solid var(--border-secondary)","color":"var(--text-secondary)","cursor":"pointer","fontSize":"0.75rem","fontWeight":"700","padding":"4px 9px","borderRadius":"7px","transition":"all 0.2s","display":"inline-flex","alignItems":"center","gap":"5px"}} title="Toggle Split by Folder"><i className="fas fa-folder-tree"></i> Split</button>
+                        <button id="yt-edit-course-btn" className="hidden" style={{"background":"rgba(239, 68, 68, 0.14)","border":"1px solid rgba(239, 68, 68, 0.35)","color":"#f87171","cursor":"pointer","fontSize":"0.75rem","fontWeight":"700","padding":"4px 9px","borderRadius":"7px","transition":"all 0.2s","display":"inline-flex","alignItems":"center","gap":"5px"}} title="Edit YouTube Course"><i className="fas fa-pen"></i> Edit Course</button>
                         <button id="toggle-completed-btn" className="hidden" style={{"background":"none","border":"none","color":"var(--text-secondary)","cursor":"pointer","fontSize":"1.1rem","transition":"color 0.2s"}} title="Hide Completed Lectures"><i className="fas fa-eye-slash"></i></button>
                     </div>
                 </div>
@@ -193,6 +198,7 @@ const PlayerView = memo(function PlayerView() {
                 >
                     <video id="video-player" playsInline></video>
                     <iframe id="custom-iframe-player" className="hidden" style={{ width: '100%', height: '100%', border: 'none', zIndex: 10, position: 'relative' }} allow="autoplay; fullscreen; encrypted-media"></iframe>
+                    <YouTubePlayer />
                     
                     <audio id="brown-noise-audio" src="brown.dat" preload="none" style={{"display":"none"}} onEnded={(e) => { e.target.currentTime = 20; e.target.play(); }}></audio>
                     <button id="unmute-btn" className="hidden"><i className="fas fa-volume-mute"></i> Click to Unmute</button>

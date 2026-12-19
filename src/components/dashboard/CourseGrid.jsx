@@ -8,6 +8,7 @@ export default function CourseGrid({
     sortPref = 'custom',
     searchQuery = '',
     onEnterCourse,
+    onEditCourse,
     onRefreshCourse,
     onRelocateCourse,
     onRemoveCourse,
@@ -150,6 +151,7 @@ export default function CourseGrid({
                     progressMap={progressMap}
                     sortPref={sortPref}
                     onEnterCourse={onEnterCourse}
+                    onEditCourse={onEditCourse}
                     onRefreshCourse={onRefreshCourse}
                     onRelocateCourse={onRelocateCourse}
                     onRemoveCourse={onRemoveCourse}

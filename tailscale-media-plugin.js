@@ -529,13 +529,16 @@ export function tailscaleSyncPlugin() {
                         if (!incoming || !incoming.title) continue;
                         if (incoming.id !== undefined && deletedSet.has(String(incoming.id))) continue;
 
-                        let diskPath = incoming.diskPath;
-                        if (!diskPath) {
+                        const isYt = !!(incoming.isYouTubeCourse || incoming.courseType === 'youtube');
+                        let diskPath = isYt ? null : incoming.diskPath;
+                        if (!isYt && !diskPath) {
                             diskPath = findFolderOnDisk(incoming.folderName || incoming.title);
                         }
 
-                        // Check if existing course in catalog
-                        const existingIdx = catalog.courses.findIndex(c => String(c.id) === String(incoming.id) || c.title === incoming.title);
+                        // Check if existing course in catalog (YouTube courses match strictly by ID)
+                        const existingIdx = isYt
+                            ? catalog.courses.findIndex(c => String(c.id) === String(incoming.id))
+                            : catalog.courses.findIndex(c => !c.isYouTubeCourse && (String(c.id) === String(incoming.id) || c.title === incoming.title));
                         const mergedCourse = {
                             ...incoming,
                             diskPath: diskPath || incoming.diskPath || null,
@@ -589,12 +592,15 @@ export function tailscaleSyncPlugin() {
                         return;
                     }
 
-                    let diskPath = incoming.diskPath;
-                    if (!diskPath) {
+                    const isYt = !!(incoming.isYouTubeCourse || incoming.courseType === 'youtube');
+                    let diskPath = isYt ? null : incoming.diskPath;
+                    if (!isYt && !diskPath) {
                         diskPath = findFolderOnDisk(incoming.folderName || incoming.title);
                     }
 
-                    const existingIdx = catalog.courses.findIndex(c => String(c.id) === String(incoming.id) || c.title === incoming.title);
+                    const existingIdx = isYt
+                        ? catalog.courses.findIndex(c => String(c.id) === String(incoming.id))
+                        : catalog.courses.findIndex(c => !c.isYouTubeCourse && (String(c.id) === String(incoming.id) || c.title === incoming.title));
                     const mergedCourse = {
                         ...incoming,
                         diskPath: diskPath || incoming.diskPath || null,

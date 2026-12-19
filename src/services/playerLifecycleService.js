@@ -38,6 +38,13 @@ export function handleLeavingPlayer(options = { clearSession: true }) {
         } catch (e) {}
     }
 
+    // 3b. Stop YouTube embedded player if active
+    if (window.__courseflixYouTubePlayer && typeof window.__courseflixYouTubePlayer.stop === 'function') {
+        try {
+            window.__courseflixYouTubePlayer.stop();
+        } catch (e) {}
+    }
+
     // 4. Pause brown noise audio if playing
     const audioEl = typeof document !== 'undefined'
         ? (document.getElementById('brown-noise-audio') || window.brownNoiseAudio)

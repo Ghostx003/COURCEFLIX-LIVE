@@ -205,6 +205,17 @@ export default function ModalOverlayModal() {
                 </div>
             )}
             <button id="add-custom-course-btn" className="secondary-btn" onClick={() => window.dispatchEvent(new Event('open-custom-course-creator'))}><i className="fas fa-plus"></i> Add Custom Course</button>
+            <button
+                id="add-youtube-course-btn"
+                className="secondary-btn"
+                onClick={(e) => {
+                    e.preventDefault();
+                    window.dispatchEvent(new CustomEvent('open-youtube-course-creator'));
+                }}
+                style={{ borderColor: 'rgba(239, 68, 68, 0.45)', color: '#f87171' }}
+            >
+                <i className="fab fa-youtube" style={{ color: '#ef4444' }}></i> YouTube Course
+            </button>
             <hr style={{"width":"100%","border":"none","borderTop":"1px solid var(--border-primary)"}} />
             <button id="import-btn" className="secondary-btn"><i className="fas fa-file-import"></i> Import Backup</button>
             <button id="export-btn" className="secondary-btn" onClick={(e) => {

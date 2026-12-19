@@ -126,7 +126,11 @@ export default function DashboardViewElView() {
             delete viewEl.dataset.resumePath;
         }
 
-        if (course.isSplitView && course.isLinked) {
+        if (course.isYouTubeCourse || course.courseType === 'youtube') {
+            if (typeof window.playLectureFromAnywhere === 'function') {
+                window.playLectureFromAnywhere(course.id, null);
+            }
+        } else if (course.isSplitView && course.isLinked) {
             if (typeof window.renderSubcourseView === 'function') {
                 window.renderSubcourseView(course.id, '');
             }
@@ -136,6 +140,12 @@ export default function DashboardViewElView() {
             }
         }
     }, [courses]);
+
+    const handleEditCourse = useCallback((courseId) => {
+        window.dispatchEvent(new CustomEvent('open-youtube-course-editor', {
+            detail: { courseId }
+        }));
+    }, []);
 
     const handleRefreshCourse = useCallback(async (courseId, btnElement) => {
         try {
@@ -391,6 +401,7 @@ export default function DashboardViewElView() {
                 sortPref={sortPref}
                 searchQuery={searchQuery}
                 onEnterCourse={handleEnterCourse}
+                onEditCourse={handleEditCourse}
                 onRefreshCourse={handleRefreshCourse}
                 onRelocateCourse={handleRelocateCourse}
                 onRemoveCourse={handleRemoveCourse}

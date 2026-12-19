@@ -13,6 +13,7 @@ import { deleteHistoryForSubfolder } from '../db/historyRepository.js';
 import { parseCourseId } from '../db/database.js';
 import { scanDirectoryTree, naturalSort } from './fileSystemService.js';
 import { calculateCourseProgress, invalidateCourseProgressCache } from './progressService.js';
+import { buildYouTubeChapters } from '../utils/youtubeUtils.js';
 import { showToast } from './utils.js';
 
 
@@ -70,7 +71,10 @@ async function syncCoursesWithServer(courses) {
         if (data && Array.isArray(data.courses) && data.courses.length > 0) {
             const localMap = new Map((courses || []).map(c => [String(c.id), c]));
             for (const srvCourse of data.courses) {
-                const existing = localMap.get(String(srvCourse.id)) || (courses || []).find(c => c.title === srvCourse.title);
+                const isYtSrv = !!(srvCourse.isYouTubeCourse || srvCourse.courseType === 'youtube');
+                const existing = isYtSrv
+                    ? localMap.get(String(srvCourse.id))
+                    : (localMap.get(String(srvCourse.id)) || (courses || []).find(c => !c.isYouTubeCourse && c.title === srvCourse.title));
                 if (!existing) {
                     srvCourse.isLinked = true;
                     srvCourse.isServerBacked = true;
@@ -79,6 +83,14 @@ async function syncCoursesWithServer(courses) {
                     changed = true;
                 } else {
                     let updated = false;
+                    // For YouTube courses, sync full updated structure if server copy is newer
+                    if (isYtSrv && (srvCourse.updatedAt || 0) > (existing.updatedAt || 0)) {
+                        Object.assign(existing, srvCourse);
+                        delete existing.stats;
+                        delete existing.subCourseStats;
+                        invalidateCourseProgressCache(existing.id);
+                        updated = true;
+                    }
                     if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
                         existing.thumbnail = srvCourse.thumbnail;
                         updated = true;
@@ -538,6 +550,14 @@ export async function toggleCourseSplitView(courseId, isSplitView, subfolder = n
         course.subCourseData[subfolder].isSplitView = !!isSplitView;
     } else {
         course.isSplitView = !!isSplitView;
+        if (course.isYouTubeCourse || course.courseType === 'youtube') {
+            course.chapters = buildYouTubeChapters(
+                course.ytFolders || [],
+                course.lectures || [],
+                !!isSplitView
+            );
+            course.updatedAt = Date.now();
+        }
     }
 
     await saveCourse(course);
