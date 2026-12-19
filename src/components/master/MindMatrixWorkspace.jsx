@@ -14,8 +14,14 @@ import {
     formatHoursMinutes,
     formatCompactDuration,
     computeCountdown,
-    isoToLocalInputValue
+    isoToLocalInputValue,
+    sanitizeResourceUrl
 } from '../../services/mindMatrixService.js';
+import {
+    extractYouTubeVideoId,
+    fetchYouTubeDurations,
+    fetchYouTubeVideoMeta
+} from '../../utils/youtubeUtils.js';
 import './MindMatrixWorkspace.css';
 
 const SUBJECT_ACCENT_COLORS = [
@@ -60,6 +66,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
         topicName: '',
         subjectName: '',
         teacherName: '',
+        url: '',
         estimatedHours: ''
     });
 
@@ -309,6 +316,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
             topicName: '',
             subjectName: activeSubject?.subjectName || (catalog[0]?.subjectName || ''),
             teacherName: activeTeacher?.teacherName || '',
+            url: '',
             estimatedHours: ''
         });
         setIsCustomModalOpen(true);
@@ -320,6 +328,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
             topicName: item.topicName || '',
             subjectName: item.subjectName || '',
             teacherName: item.teacherName || '',
+            url: item.url || '',
             estimatedHours: item.estimatedHours !== null && item.estimatedHours !== undefined ? String(item.estimatedHours) : ''
         });
         setSelectedCardId(null);
@@ -328,11 +337,23 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
 
     const handleSaveCustomTopic = (e) => {
         e.preventDefault();
-        const name = customForm.topicName.trim();
+        const rawUrl = (customForm.url || '').trim();
+        let cleanUrl = null;
+        if (rawUrl) {
+            cleanUrl = sanitizeResourceUrl(rawUrl);
+            if (!cleanUrl) {
+                showToast('Please enter a valid URL (http:// or https://), or leave it blank.', true);
+                return;
+            }
+        }
+
+        const ytVideoId = cleanUrl ? extractYouTubeVideoId(cleanUrl) : null;
+        const name = customForm.topicName.trim() || (ytVideoId ? `YouTube Video (${ytVideoId})` : '');
         if (!name) {
-            showToast('Please enter a topic name.', true);
+            showToast('Please enter a topic name or paste a valid YouTube URL.', true);
             return;
         }
+        const hadManualTitle = !!customForm.topicName.trim();
         const subjectName = customForm.subjectName.trim() || 'General';
         const teacherName = customForm.teacherName.trim();
         const matchedSubject = catalog.find(s => s.subjectName.toLowerCase() === subjectName.toLowerCase());
@@ -348,7 +369,9 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
             estimatedHours = num > 0 ? num : null;
         }
 
+        let targetItemId = null;
         if (editingCustomItem) {
+            targetItemId = editingCustomItem.id;
             persistState(prev => ({
                 ...prev,
                 items: prev.items.map(i => i.id !== editingCustomItem.id ? i : {
@@ -357,19 +380,22 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                     subjectName,
                     courseId: matchedSubject ? matchedSubject.courseId : null,
                     teacherName,
+                    url: cleanUrl,
                     estimatedHours
                 })
             }));
             showToast(`Updated custom topic "${name}"`);
         } else {
+            targetItemId = generateCustomTopicId();
             const newItem = {
-                id: generateCustomTopicId(),
+                id: targetItemId,
                 type: 'custom',
                 courseId: matchedSubject ? matchedSubject.courseId : null,
                 topicPath: '',
                 subjectName,
                 teacherName,
                 topicName: name,
+                url: cleanUrl,
                 estimatedHours,
                 bucket: MIND_MATRIX_BUCKETS.ACTIVE,
                 addedAt: Date.now(),
@@ -382,6 +408,31 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
             }));
             showToast(`Added custom topic "${name}"`);
         }
+
+        // If a YouTube URL was provided, auto-fetch title (if blank) and real duration (if hours blank)
+        if (ytVideoId && targetItemId) {
+            if (!hadManualTitle) {
+                fetchYouTubeVideoMeta(ytVideoId).then(meta => {
+                    if (!meta || !meta.title) return;
+                    persistState(prev => ({
+                        ...prev,
+                        items: prev.items.map(i => i.id === targetItemId ? { ...i, topicName: meta.title } : i)
+                    }));
+                });
+            }
+            if (estimatedHours === null) {
+                fetchYouTubeDurations([ytVideoId]).then(durations => {
+                    const secs = Number(durations?.[ytVideoId]) || 0;
+                    if (secs <= 0) return;
+                    const hrs = Math.round((secs / 3600) * 100) / 100;
+                    persistState(prev => ({
+                        ...prev,
+                        items: prev.items.map(i => (i.id === targetItemId && i.estimatedHours === null) ? { ...i, estimatedHours: hrs } : i)
+                    }));
+                });
+            }
+        }
+
         setIsCustomModalOpen(false);
         setEditingCustomItem(null);
     };
@@ -491,17 +542,32 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                         <span className="mm-subject-badge">{item.subjectName || 'General'}</span>
                         {item.type === 'custom' && <span className="mm-custom-badge">Custom</span>}
                     </div>
-                    <button
-                        type="button"
-                        className="mm-card-remove"
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            handleRemoveItem(item.id);
-                        }}
-                        title="Remove from Mind Matrix"
-                    >
-                        <i className="fas fa-times"></i>
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '3px', flexShrink: 0 }}>
+                        {item.url && (
+                            <a
+                                href={item.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="mm-card-remove"
+                                onClick={(e) => e.stopPropagation()}
+                                title={`Open link: ${item.url}`}
+                                style={{ color: extractYouTubeVideoId(item.url) ? '#ef4444' : '#60a5fa', textDecoration: 'none' }}
+                            >
+                                <i className={extractYouTubeVideoId(item.url) ? 'fab fa-youtube' : 'fas fa-external-link-alt'}></i>
+                            </a>
+                        )}
+                        <button
+                            type="button"
+                            className="mm-card-remove"
+                            onClick={(e) => {
+                                e.stopPropagation();
+                                handleRemoveItem(item.id);
+                            }}
+                            title="Remove from Mind Matrix"
+                        >
+                            <i className="fas fa-times"></i>
+                        </button>
+                    </div>
                 </div>
 
                 <h4 className="mm-card-title">{item.topicName}</h4>
@@ -1071,13 +1137,27 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                             </button>
                             <div style={{ display: 'flex', gap: '8px' }}>
                                 {selectedCard.type === 'custom' ? (
-                                    <button
-                                        type="button"
-                                        className="mm-preset-btn"
-                                        onClick={() => openEditCustomTopicModal(selectedCard)}
-                                    >
-                                        <i className="fas fa-pen"></i> Edit
-                                    </button>
+                                    <>
+                                        {selectedCard.url && (
+                                            <a
+                                                href={selectedCard.url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="mm-preset-btn"
+                                                style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: '5px', color: extractYouTubeVideoId(selectedCard.url) ? '#f87171' : '#60a5fa' }}
+                                            >
+                                                <i className={extractYouTubeVideoId(selectedCard.url) ? 'fab fa-youtube' : 'fas fa-external-link-alt'}></i>
+                                                {extractYouTubeVideoId(selectedCard.url) ? 'Open Video' : 'Open Link'}
+                                            </a>
+                                        )}
+                                        <button
+                                            type="button"
+                                            className="mm-preset-btn"
+                                            onClick={() => openEditCustomTopicModal(selectedCard)}
+                                        >
+                                            <i className="fas fa-pen"></i> Edit
+                                        </button>
+                                    </>
                                 ) : (
                                     <button
                                         type="button"
@@ -1127,7 +1207,7 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                         <form onSubmit={handleSaveCustomTopic}>
                             <div className="mm-modal-body">
                                 <div className="mm-field">
-                                    <label htmlFor="mm-custom-name">Topic Name *</label>
+                                    <label htmlFor="mm-custom-name">Topic Name {customForm.url.trim() ? '(Optional for YouTube links)' : '*'}</label>
                                     <input
                                         id="mm-custom-name"
                                         type="text"
@@ -1136,8 +1216,23 @@ export default function MindMatrixWorkspace({ catalog = [], courses = [], progre
                                         onChange={(e) => setCustomForm(prev => ({ ...prev, topicName: e.target.value }))}
                                         placeholder="e.g. DBMS – Previous Year Questions"
                                         autoFocus
-                                        required
+                                        required={!customForm.url.trim()}
                                     />
+                                </div>
+
+                                <div className="mm-field">
+                                    <label htmlFor="mm-custom-url">Video / Resource URL (Optional)</label>
+                                    <input
+                                        id="mm-custom-url"
+                                        type="text"
+                                        className="mm-input"
+                                        value={customForm.url}
+                                        onChange={(e) => setCustomForm(prev => ({ ...prev, url: e.target.value }))}
+                                        placeholder="https://youtube.com/watch?v=... or any study link"
+                                    />
+                                    <span style={{ fontSize: '0.7rem', color: 'var(--text-secondary)' }}>
+                                        For YouTube links, title &amp; duration auto-fill if left blank.
+                                    </span>
                                 </div>
 
                                 <div className="mm-field">

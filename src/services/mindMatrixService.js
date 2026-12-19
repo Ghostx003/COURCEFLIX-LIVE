@@ -36,6 +36,30 @@ export function createDefaultMindMatrixState() {
     };
 }
 
+/**
+ * Safely normalizes an optional HTTP/HTTPS resource or video URL.
+ * Returns null if blank or not a valid http/https URL (prevents javascript: links).
+ */
+export function sanitizeResourceUrl(raw) {
+    if (!raw || typeof raw !== 'string') return null;
+    let trimmed = raw.trim();
+    if (!trimmed) return null;
+    if (!/^https?:\/\//i.test(trimmed)) {
+        if (/^(www\.|m\.|music\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)\//i.test(trimmed) || /^[a-z0-9-]+(\.[a-z0-9-]+)+\//i.test(trimmed)) {
+            trimmed = `https://${trimmed}`;
+        } else {
+            return null;
+        }
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+        return parsed.toString();
+    } catch {
+        return null;
+    }
+}
+
 function normalizeItem(raw, idx = 0) {
     if (!raw || typeof raw !== 'object') return null;
     const type = raw.type === 'custom' ? 'custom' : 'course';
@@ -56,6 +80,7 @@ function normalizeItem(raw, idx = 0) {
             subjectName: (raw.subjectName || '').trim() || 'General',
             teacherName: (raw.teacherName || '').trim(),
             topicName: (raw.topicName || '').trim() || 'Untitled Custom Topic',
+            url: sanitizeResourceUrl(raw.url),
             estimatedHours: parsedEst,
             bucket,
             addedAt: Number(raw.addedAt) || Date.now(),
