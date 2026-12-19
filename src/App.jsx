@@ -120,7 +120,8 @@ export default function App() {
           if (isYtActive && typeof window.__courseflixYouTubePlayer.stepPlaybackRate === 'function') {
             const newSpeed = window.__courseflixYouTubePlayer.stepPlaybackRate(1);
             if (typeof window.showToast === 'function') {
-              window.showToast(`YouTube Speed: ${newSpeed}x${newSpeed >= 2 ? ' (YouTube API max)' : ''}`);
+              const prevNote = newSpeed >= 3.5 ? ' (max)' : '';
+              window.showToast(`YouTube Speed: ${newSpeed}x${prevNote}`);
             }
           } else if (videoPlayer) {
             let newSpeed = (videoPlayer.playbackRate || window.activePlaybackRate || 1.0) + 0.1;
