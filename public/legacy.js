@@ -5453,43 +5453,8 @@ window.initCourseFlix = async function() {
                 renderNotesCourseSelectionView();
             }
             
-            const backToDashboardSub = e.target.closest('#back-to-dashboard-from-sub');
-            if (backToDashboardSub) {
-                const viewEl = document.getElementById('subcourse-view');
-                const currentPath = viewEl.dataset.currentPath || '';
-                const origin = viewEl.dataset.origin || 'dashboard-view';
-                const resumePath = viewEl.dataset.resumePath;
-                
-                if (origin === 'home-view' && currentPath === '') {
-                    switchView('home-view');
-                    viewEl.dataset.origin = 'dashboard-view';
-                } else if (origin === 'faculty-view' && currentPath === (resumePath || '')) {
-                    const facultyToLoad = window.lastViewedFaculty;
-                    window.lastViewedFaculty = null;
-                    switchView('faculty-view');
-                    if(facultyToLoad) renderFacultyProfile(facultyToLoad);
-                    viewEl.dataset.origin = 'dashboard-view';
-                    delete viewEl.dataset.resumePath;
-                } else if (origin === 'search-results-view') {
-                    switchView('search-results-view');
-                    viewEl.dataset.origin = 'dashboard-view';
-                    delete viewEl.dataset.resumePath;
-                } else if (origin === 'continue-view' && currentPath === (resumePath || '')) {
-                    renderContinueView();
-                    switchView('continue-view');
-                    viewEl.dataset.origin = 'dashboard-view';
-                    delete viewEl.dataset.resumePath;
-                } else if (currentPath === '') {
-                    switchView('dashboard-view');
-                    viewEl.dataset.origin = 'dashboard-view';
-                } else {
-                    const parentPath = getParentPath(currentPath);
-                    const rawCId = viewEl.dataset.courseId;
-                    const cId = (!isNaN(parseInt(rawCId)) && String(parseInt(rawCId)) === String(rawCId)) ? parseInt(rawCId) : rawCId;
-                    await renderSubcourseView(cId, parentPath);
-                }
-                return;
-            }
+            // #back-to-dashboard-from-sub is handled directly by React SubcourseHeader/SubcourseView
+            // (having both handlers caused double-navigation up two folder levels on one click).
             
             // Rating star click
             const star = e.target.closest('.course-rating i.fa-star');

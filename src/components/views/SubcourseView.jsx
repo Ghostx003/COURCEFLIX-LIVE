@@ -322,8 +322,13 @@ export default function SubcourseView() {
             navigate('dashboard-view');
             if (viewEl) viewEl.dataset.origin = 'dashboard-view';
         } else {
+            const targetCourseId = course?.id || courseId;
+            if (!targetCourseId) {
+                navigate('dashboard-view');
+                return;
+            }
             const parentPath = getParentPath(basePath);
-            navigate('#subcourse/' + course.id + (parentPath ? '/' + encodeURIComponent(parentPath) : ''));
+            navigate('#subcourse/' + targetCourseId + (parentPath ? '/' + encodeURIComponent(parentPath) : ''));
         }
     };
 

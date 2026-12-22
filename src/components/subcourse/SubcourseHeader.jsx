@@ -33,6 +33,10 @@ export default function SubcourseHeader({
                 style={{ cursor: 'pointer', color: 'var(--accent-primary)', fontWeight: '500' }}
                 onClick={(e) => {
                     e.preventDefault();
+                    e.stopPropagation();
+                    if (e.nativeEvent && typeof e.nativeEvent.stopImmediatePropagation === 'function') {
+                        e.nativeEvent.stopImmediatePropagation();
+                    }
                     onBack();
                 }}
             >
