@@ -104,6 +104,7 @@ export default function YouTubeCourseModal() {
     const [fetchedPlaylist, setFetchedPlaylist] = useState(null); // { playlistId, title, author, videos }
     const [selectedPlaylistIds, setSelectedPlaylistIds] = useState(() => new Set());
     const [playlistSearch, setPlaylistSearch] = useState('');
+    const [playlistCustomPrefix, setPlaylistCustomPrefix] = useState('');
     const [playlistTargetFolderId, setPlaylistTargetFolderId] = useState('__root__');
     const lastAutoFetchedRef = useRef('');
 
@@ -141,6 +142,7 @@ export default function YouTubeCourseModal() {
         setFetchedPlaylist(null);
         setSelectedPlaylistIds(new Set());
         setPlaylistSearch('');
+        setPlaylistCustomPrefix('');
         setPlaylistTargetFolderId('__root__');
         lastAutoFetchedRef.current = '';
     }, []);
@@ -241,6 +243,7 @@ export default function YouTubeCourseModal() {
             setFetchedPlaylist(data);
             setSelectedPlaylistIds(new Set(data.videos.map(v => v.videoId)));
             setPlaylistSearch('');
+            setPlaylistCustomPrefix('');
             showToast(`Found ${data.videos.length} videos in "${data.title}"`, false);
             return true;
         } catch (err) {
@@ -270,14 +273,16 @@ export default function YouTubeCourseModal() {
 
         const targetFolder = playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId;
         const existingIds = new Set(ytVideos.map(v => v.id));
+        const customPrefix = playlistCustomPrefix.trim();
 
-        const addedItems = chosen.map(v => {
+        const addedItems = chosen.map((v, idx) => {
+            const resolvedTitle = customPrefix ? `${customPrefix} ${idx + 1}` : v.title;
             const item = createYouTubeVideoItem(v.videoId, {
-                title: v.title,
+                title: resolvedTitle,
                 duration: v.duration || 0,
                 folderId: targetFolder,
                 existingIds,
-                customTitle: false
+                customTitle: !!customPrefix
             });
             existingIds.add(item.id);
             return item;
@@ -288,8 +293,8 @@ export default function YouTubeCourseModal() {
             setCollapsedFolders(prev => ({ ...prev, [targetFolder]: false }));
         }
         // Auto-fill course title & faculty if blank
-        if (!title.trim() && fetchedPlaylist.title) {
-            setTitle(fetchedPlaylist.title);
+        if (!title.trim() && (customPrefix || fetchedPlaylist.title)) {
+            setTitle(customPrefix || fetchedPlaylist.title);
             setTitleError('');
         }
         if (!facultyName.trim() && fetchedPlaylist.author) {
@@ -314,6 +319,7 @@ export default function YouTubeCourseModal() {
         setSelectedPlaylistIds(new Set());
         setPlaylistUrlInput('');
         setPlaylistSearch('');
+        setPlaylistCustomPrefix('');
         lastAutoFetchedRef.current = '';
     };
 
@@ -1156,42 +1162,81 @@ export default function YouTubeCourseModal() {
                                                 </button>
                                             </div>
 
+                                            <div className="yt-playlist-prefix-row">
+                                                <label className="yt-playlist-prefix-label">
+                                                    <i className="fas fa-pen-to-square"></i> Custom Name
+                                                </label>
+                                                <input
+                                                    type="text"
+                                                    className="yt-input yt-playlist-prefix-input"
+                                                    value={playlistCustomPrefix}
+                                                    onChange={(e) => setPlaylistCustomPrefix(e.target.value)}
+                                                    placeholder="e.g. DAA Reddy Sir → saves as DAA Reddy Sir 1, 2, 3..."
+                                                />
+                                                {playlistCustomPrefix.trim() && (
+                                                    <span className="yt-playlist-prefix-preview">
+                                                        Preview: <strong>{playlistCustomPrefix.trim()} 1</strong>, <strong>{playlistCustomPrefix.trim()} 2</strong>&hellip;
+                                                    </span>
+                                                )}
+                                            </div>
+
                                             <div className="yt-playlist-picker-list">
                                                 {filteredList.length === 0 ? (
                                                     <div className="yt-empty-zone">No videos match &ldquo;{playlistSearch}&rdquo;</div>
                                                 ) : (
-                                                    filteredList.map((v) => {
-                                                        const realIdx = fetchedPlaylist.videos.indexOf(v);
-                                                        const checked = selectedPlaylistIds.has(v.videoId);
-                                                        const durLabel = formatSecs(v.duration);
-                                                        return (
-                                                            <label
-                                                                key={v.videoId}
-                                                                className={`yt-playlist-pick-row ${checked ? 'is-selected' : ''}`}
-                                                            >
-                                                                <input
-                                                                    type="checkbox"
-                                                                    checked={checked}
-                                                                    onChange={() => setSelectedPlaylistIds(prev => {
-                                                                        const next = new Set(prev);
-                                                                        if (next.has(v.videoId)) next.delete(v.videoId);
-                                                                        else next.add(v.videoId);
-                                                                        return next;
-                                                                    })}
-                                                                />
-                                                                <span className="yt-pick-index">{realIdx + 1}</span>
-                                                                <img
-                                                                    src={v.thumbnailUrl || getYouTubeThumbnailUrl(v.videoId, 'mqdefault')}
-                                                                    alt=""
-                                                                    className="yt-pick-thumb"
-                                                                    loading="lazy"
-                                                                    decoding="async"
-                                                                />
-                                                                <span className="yt-pick-title">{v.title}</span>
-                                                                {durLabel && <span className="yt-pick-duration">{durLabel}</span>}
-                                                            </label>
-                                                        );
-                                                    })
+                                                    (() => {
+                                                        const trimmedPrefix = playlistCustomPrefix.trim();
+                                                        const selectedOrderMap = new Map();
+                                                        if (trimmedPrefix) {
+                                                            let seq = 1;
+                                                            fetchedPlaylist.videos.forEach(item => {
+                                                                if (selectedPlaylistIds.has(item.videoId)) {
+                                                                    selectedOrderMap.set(item.videoId, seq++);
+                                                                }
+                                                            });
+                                                        }
+                                                        return filteredList.map((v) => {
+                                                            const realIdx = fetchedPlaylist.videos.indexOf(v);
+                                                            const checked = selectedPlaylistIds.has(v.videoId);
+                                                            const durLabel = formatSecs(v.duration);
+                                                            const seqNum = selectedOrderMap.get(v.videoId);
+                                                            const displayTitle = (trimmedPrefix && seqNum)
+                                                                ? `${trimmedPrefix} ${seqNum}`
+                                                                : v.title;
+                                                            return (
+                                                                <label
+                                                                    key={v.videoId}
+                                                                    className={`yt-playlist-pick-row ${checked ? 'is-selected' : ''}`}
+                                                                >
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={checked}
+                                                                        onChange={() => setSelectedPlaylistIds(prev => {
+                                                                            const next = new Set(prev);
+                                                                            if (next.has(v.videoId)) next.delete(v.videoId);
+                                                                            else next.add(v.videoId);
+                                                                            return next;
+                                                                        })}
+                                                                    />
+                                                                    <span className="yt-pick-index">{realIdx + 1}</span>
+                                                                    <img
+                                                                        src={v.thumbnailUrl || getYouTubeThumbnailUrl(v.videoId, 'mqdefault')}
+                                                                        alt=""
+                                                                        className="yt-pick-thumb"
+                                                                        loading="lazy"
+                                                                        decoding="async"
+                                                                    />
+                                                                    <span className="yt-pick-title">
+                                                                        {displayTitle}
+                                                                        {trimmedPrefix && seqNum && (
+                                                                            <span className="yt-pick-orig-sub">{v.title}</span>
+                                                                        )}
+                                                                    </span>
+                                                                    {durLabel && <span className="yt-pick-duration">{durLabel}</span>}
+                                                                </label>
+                                                            );
+                                                        });
+                                                    })()
                                                 )}
                                             </div>
 
@@ -1203,6 +1248,7 @@ export default function YouTubeCourseModal() {
                                                         setFetchedPlaylist(null);
                                                         setSelectedPlaylistIds(new Set());
                                                         setPlaylistSearch('');
+                                                        setPlaylistCustomPrefix('');
                                                         lastAutoFetchedRef.current = '';
                                                     }}
                                                 >

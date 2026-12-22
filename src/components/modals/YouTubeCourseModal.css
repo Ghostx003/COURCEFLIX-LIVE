@@ -1081,6 +1081,50 @@
     font-size: 0.78rem !important;
 }
 
+.yt-playlist-prefix-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: rgba(16, 185, 129, 0.06);
+    border: 1px solid rgba(16, 185, 129, 0.22);
+    border-radius: 9px;
+    padding: 7px 10px;
+}
+.yt-playlist-prefix-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    font-weight: 700;
+    color: #34d399;
+    white-space: nowrap;
+}
+.yt-playlist-prefix-input {
+    flex: 1 1 220px;
+    min-width: 0;
+    padding: 6px 10px !important;
+    font-size: 0.78rem !important;
+}
+.yt-playlist-prefix-preview {
+    font-size: 0.72rem;
+    color: #94a3b8;
+    white-space: nowrap;
+}
+.yt-playlist-prefix-preview strong {
+    color: #e2e8f0;
+}
+.yt-pick-orig-sub {
+    display: block;
+    font-size: 0.68rem;
+    font-weight: 400;
+    color: #64748b;
+    margin-top: 2px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .yt-playlist-picker-list {
     max-height: 310px;
     overflow-y: auto;
