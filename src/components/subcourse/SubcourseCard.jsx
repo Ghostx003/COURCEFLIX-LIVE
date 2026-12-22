@@ -36,18 +36,26 @@ export default function SubcourseCard({
     }, []);
 
     const { primary: primaryThumb, fallback: fallbackThumb } = resolveSubfolderThumbnailSources(course, fullPath);
-    const [useFallbackThumb, setUseFallbackThumb] = useState(false);
-    const [thumbLoaded, setThumbLoaded] = useState(false);
-    const [thumbFailed, setThumbFailed] = useState(false);
+    const [loadedSrc, setLoadedSrc] = useState(null);
+    const [failedPrimary, setFailedPrimary] = useState(null);
+    const [failedFallback, setFailedFallback] = useState(null);
+    const imgRef = useRef(null);
     const hasDeeper = hasDeeperSubfolders(course.chapters, fullPath);
 
-    useEffect(() => {
-        setUseFallbackThumb(false);
-        setThumbLoaded(false);
-        setThumbFailed(false);
-    }, [primaryThumb]);
-
+    const useFallbackThumb = !!(primaryThumb && failedPrimary === primaryThumb && fallbackThumb);
     const thumbnail = useFallbackThumb ? fallbackThumb : primaryThumb;
+    const thumbFailed = !!(
+        thumbnail && (useFallbackThumb ? failedFallback === fallbackThumb : failedPrimary === primaryThumb)
+    );
+    const isDataUrl = !!(thumbnail && thumbnail.startsWith('data:'));
+    const thumbLoaded = !!(thumbnail && !thumbFailed && (isDataUrl || loadedSrc === thumbnail));
+
+    useEffect(() => {
+        const el = imgRef.current;
+        if (el && thumbnail && el.complete && el.naturalWidth > 0) {
+            setLoadedSrc(thumbnail);
+        }
+    }, [thumbnail]);
 
     // Edit modes
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -137,20 +145,20 @@ export default function SubcourseCard({
             >
                 {thumbnail && !thumbFailed && (
                     <img
+                        ref={imgRef}
                         src={thumbnail}
                         alt=""
                         className={`course-card-thumb-img ${thumbLoaded ? 'is-loaded' : ''}`}
-                        loading="lazy"
+                        loading={isDataUrl ? 'eager' : 'lazy'}
                         decoding="async"
                         fetchPriority="low"
                         draggable={false}
-                        onLoad={() => setThumbLoaded(true)}
+                        onLoad={() => setLoadedSrc(thumbnail)}
                         onError={() => {
-                            if (!useFallbackThumb && fallbackThumb) {
-                                setUseFallbackThumb(true);
-                                setThumbLoaded(false);
-                            } else {
-                                setThumbFailed(true);
+                            if (!useFallbackThumb && primaryThumb) {
+                                setFailedPrimary(primaryThumb);
+                            } else if (fallbackThumb) {
+                                setFailedFallback(fallbackThumb);
                             }
                         }}
                     />

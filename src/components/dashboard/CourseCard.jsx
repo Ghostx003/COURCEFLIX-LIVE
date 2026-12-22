@@ -33,10 +33,12 @@ function CourseCard({
     const [isEditingFaculty, setIsEditingFaculty] = useState(false);
     const [facultyInput, setFacultyInput] = useState(course.facultyName || '');
     const [isInView, setIsInView] = useState(false);
-    const [thumbLoaded, setThumbLoaded] = useState(false);
-    const [thumbFailed, setThumbFailed] = useState(false);
+    const [loadedSrc, setLoadedSrc] = useState(null);
+    const [failedPrimary, setFailedPrimary] = useState(null);
+    const [failedFallback, setFailedFallback] = useState(null);
 
     const cardRef = useRef(null);
+    const imgRef = useRef(null);
     const titleInputRef = useRef(null);
     const facultyInputRef = useRef(null);
 
@@ -131,16 +133,21 @@ function CourseCard({
         typeof course.thumbnail === 'string'
             ? course.thumbnail
             : null;
-    const [useFallbackThumb, setUseFallbackThumb] = useState(false);
+    const useFallbackThumb = !!(primaryThumbUrl && failedPrimary === primaryThumbUrl && fallbackThumbUrl);
+    const thumbUrl = useFallbackThumb ? fallbackThumbUrl : primaryThumbUrl;
+    const thumbFailed = !!(
+        thumbUrl && (useFallbackThumb ? failedFallback === fallbackThumbUrl : failedPrimary === primaryThumbUrl)
+    );
+    const isDataUrl = !!(thumbUrl && thumbUrl.startsWith('data:'));
+    const thumbLoaded = !!(thumbUrl && !thumbFailed && (isDataUrl || loadedSrc === thumbUrl));
+    const shouldRenderImg = !!(enableThumbnails && isInView && thumbUrl && !thumbFailed);
 
     useEffect(() => {
-        setThumbFailed(false);
-        setThumbLoaded(false);
-        setUseFallbackThumb(false);
-    }, [primaryThumbUrl]);
-
-    const thumbUrl = useFallbackThumb ? fallbackThumbUrl : primaryThumbUrl;
-    const shouldRenderImg = !!(enableThumbnails && isInView && thumbUrl && !thumbFailed);
+        const el = imgRef.current;
+        if (shouldRenderImg && el && el.complete && el.naturalWidth > 0) {
+            setLoadedSrc(thumbUrl);
+        }
+    }, [shouldRenderImg, thumbUrl]);
 
     return (
         <div
@@ -163,20 +170,20 @@ function CourseCard({
             >
                 {shouldRenderImg && (
                     <img
+                        ref={imgRef}
                         src={thumbUrl}
                         alt=""
                         className={`course-card-thumb-img ${thumbLoaded ? 'is-loaded' : ''}`}
-                        loading="lazy"
+                        loading={isDataUrl ? 'eager' : 'lazy'}
                         decoding="async"
                         fetchPriority="low"
                         draggable={false}
-                        onLoad={() => setThumbLoaded(true)}
+                        onLoad={() => setLoadedSrc(thumbUrl)}
                         onError={() => {
-                            if (!useFallbackThumb && fallbackThumbUrl) {
-                                setUseFallbackThumb(true);
-                                setThumbLoaded(false);
-                            } else {
-                                setThumbFailed(true);
+                            if (!useFallbackThumb && primaryThumbUrl) {
+                                setFailedPrimary(primaryThumbUrl);
+                            } else if (fallbackThumbUrl) {
+                                setFailedFallback(fallbackThumbUrl);
                             }
                         }}
                     />
