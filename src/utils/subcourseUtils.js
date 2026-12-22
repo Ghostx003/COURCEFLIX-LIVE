@@ -1,3 +1,5 @@
+import { isServerConfirmedAvailable } from './dashboardCache.js';
+
 /**
  * Pure Utility Functions for Subcourse and Hierarchical Folder Calculations
  * Zero DOM / FileSystem dependencies.
@@ -122,32 +124,90 @@ export function hasDeeperSubfolders(chapters = [], fullPath = '') {
 }
 
 /**
+ * Looks up a subCourseData entry with exact match first, then slash/case-normalized fallback
+ * so nested subfolder keys always resolve reliably.
+ */
+function findSubCourseEntry(subCourseData, pathKey) {
+    if (!subCourseData || typeof subCourseData !== 'object' || !pathKey) return null;
+    if (Object.prototype.hasOwnProperty.call(subCourseData, pathKey)) {
+        return subCourseData[pathKey];
+    }
+    const norm = String(pathKey).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim();
+    if (Object.prototype.hasOwnProperty.call(subCourseData, norm)) {
+        return subCourseData[norm];
+    }
+    const lowerNorm = norm.toLowerCase();
+    for (const key of Object.keys(subCourseData)) {
+        const kNorm = String(key).replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').trim().toLowerCase();
+        if (kNorm === lowerNorm) {
+            return subCourseData[key];
+        }
+    }
+    return null;
+}
+
+function resolveEntryThumbnailSources(entry, isSubfolder, serverLive) {
+    if (!entry || typeof entry !== 'object') return null;
+    const inline = (entry.thumbnail && typeof entry.thumbnail === 'string') ? entry.thumbnail : null;
+    const baseDir = isSubfolder ? '/api/sub_thumbnails/' : '/api/thumbnails/';
+    const version = entry.thumbnailVersion || entry.updatedAt || '';
+    const serverUrl = entry.thumbnailFilename
+        ? `${baseDir}${encodeURIComponent(entry.thumbnailFilename)}${version ? `?v=${encodeURIComponent(String(version))}` : ''}`
+        : null;
+
+    if (inline && !inline.startsWith('data:')) {
+        return { primary: inline, fallback: serverLive ? serverUrl : null };
+    }
+    if (serverLive && serverUrl && !entry._hasFreshLocalThumbnail) {
+        return { primary: serverUrl, fallback: inline };
+    }
+    if (inline) {
+        return { primary: inline, fallback: null };
+    }
+    if (serverLive && serverUrl) {
+        return { primary: serverUrl, fallback: null };
+    }
+    return null;
+}
+
+/**
+ * Resolves `{ primary, fallback }` thumbnail sources for a subfolder or nested subfolder,
+ * checking subCourseData, ancestor folders, and parent course fallback.
+ */
+export function resolveSubfolderThumbnailSources(course, fullPath) {
+    if (!course) return { primary: null, fallback: null };
+    const serverLive = isServerConfirmedAvailable();
+
+    // 1. Direct match (exact, slash-normalized, or case-insensitive)
+    const normPath = String(fullPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const directEntry = findSubCourseEntry(course.subCourseData, normPath);
+    const directRes = resolveEntryThumbnailSources(directEntry, true, serverLive);
+    if (directRes) return directRes;
+
+    // 2. Walk ancestor folders (deep nested subfolders inherit parent thumbnail)
+    if (normPath && course.subCourseData) {
+        const parts = normPath.split('/');
+        for (let i = parts.length - 1; i > 0; i--) {
+            const parentPath = parts.slice(0, i).join('/');
+            const parentEntry = findSubCourseEntry(course.subCourseData, parentPath);
+            const parentRes = resolveEntryThumbnailSources(parentEntry, true, serverLive);
+            if (parentRes) return parentRes;
+        }
+    }
+
+    // 3. Parent course thumbnail fallback
+    const courseRes = resolveEntryThumbnailSources(course, false, serverLive);
+    if (courseRes) return courseRes;
+
+    return { primary: null, fallback: null };
+}
+
+/**
  * Resolves thumbnail for a subfolder by checking subcourseData, ancestors, and course fallback.
  * @param {Object} course
  * @param {string} fullPath
  * @returns {string|null}
  */
 export function resolveSubfolderThumbnail(course, fullPath) {
-    if (!course) return null;
-    const subData = course.subCourseData?.[fullPath];
-    if (subData?.thumbnail) return subData.thumbnail;
-    if (subData?.thumbnailFilename) return `/api/sub_thumbnails/${subData.thumbnailFilename}`;
-
-    // Check ancestor folders
-    if (fullPath && course.subCourseData) {
-        const parts = fullPath.split('/');
-        for (let i = parts.length - 1; i > 0; i--) {
-            const parentPath = parts.slice(0, i).join('/');
-            if (course.subCourseData[parentPath]?.thumbnail) {
-                return course.subCourseData[parentPath].thumbnail;
-            }
-            if (course.subCourseData[parentPath]?.thumbnailFilename) {
-                return `/api/sub_thumbnails/${course.subCourseData[parentPath].thumbnailFilename}`;
-            }
-        }
-    }
-
-    if (course.thumbnail) return course.thumbnail;
-    if (course.thumbnailFilename) return `/api/thumbnails/${course.thumbnailFilename}`;
-    return null;
+    return resolveSubfolderThumbnailSources(course, fullPath).primary;
 }

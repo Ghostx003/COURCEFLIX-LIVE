@@ -112,6 +112,13 @@ function CourseCard({
         }
     };
 
+    const [, setServerTick] = useState(0);
+    useEffect(() => {
+        const onServerStatus = () => setServerTick(t => t + 1);
+        window.addEventListener('courseflix:server-status', onServerStatus);
+        return () => window.removeEventListener('courseflix:server-status', onServerStatus);
+    }, []);
+
     const isDraggable = sortPref === 'custom';
     const isYouTube = !!(course.isYouTubeCourse || course.courseType === 'youtube');
     const primaryThumbUrl = isYouTube

@@ -3,7 +3,7 @@ import {
     getSubfolderDisplayName,
     getSubfolderFacultyName,
     getParentPath,
-    resolveSubfolderThumbnail,
+    resolveSubfolderThumbnailSources,
     hasDeeperSubfolders
 } from '../../utils/subcourseUtils.js';
 import { formatDuration } from '../../services/utils.js';
@@ -28,8 +28,26 @@ export default function SubcourseCard({
     const folderNameOnly = getSubfolderDisplayName(course, fullPath);
     const faculty = getSubfolderFacultyName(course, fullPath);
     const rating = subData.rating !== undefined ? subData.rating : (course.rating || 0);
-    const thumbnail = resolveSubfolderThumbnail(course, fullPath);
+    const [, setServerTick] = useState(0);
+    useEffect(() => {
+        const onServerStatus = () => setServerTick(t => t + 1);
+        window.addEventListener('courseflix:server-status', onServerStatus);
+        return () => window.removeEventListener('courseflix:server-status', onServerStatus);
+    }, []);
+
+    const { primary: primaryThumb, fallback: fallbackThumb } = resolveSubfolderThumbnailSources(course, fullPath);
+    const [useFallbackThumb, setUseFallbackThumb] = useState(false);
+    const [thumbLoaded, setThumbLoaded] = useState(false);
+    const [thumbFailed, setThumbFailed] = useState(false);
     const hasDeeper = hasDeeperSubfolders(course.chapters, fullPath);
+
+    useEffect(() => {
+        setUseFallbackThumb(false);
+        setThumbLoaded(false);
+        setThumbFailed(false);
+    }, [primaryThumb]);
+
+    const thumbnail = useFallbackThumb ? fallbackThumb : primaryThumb;
 
     // Edit modes
     const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -108,16 +126,35 @@ export default function SubcourseCard({
         <div className="course-card" data-id={course.id} data-subfolder={fullPath}>
             {/* Thumbnail Box */}
             <div
-                className={`thumbnail-placeholder ${thumbnail ? 'has-thumbnail' : ''}`}
+                className={`thumbnail-placeholder ${thumbnail && thumbLoaded && !thumbFailed ? 'has-thumbnail' : ''}`}
                 data-id={course.id}
                 data-subfolder={fullPath}
-                style={thumbnail ? { backgroundImage: `url('${thumbnail}')` } : {}}
                 onClick={(e) => {
                     if (!e.target.closest('button')) {
                         onThumbnailClick(course.id, fullPath);
                     }
                 }}
             >
+                {thumbnail && !thumbFailed && (
+                    <img
+                        src={thumbnail}
+                        alt=""
+                        className={`course-card-thumb-img ${thumbLoaded ? 'is-loaded' : ''}`}
+                        loading="lazy"
+                        decoding="async"
+                        fetchPriority="low"
+                        draggable={false}
+                        onLoad={() => setThumbLoaded(true)}
+                        onError={() => {
+                            if (!useFallbackThumb && fallbackThumb) {
+                                setUseFallbackThumb(true);
+                                setThumbLoaded(false);
+                            } else {
+                                setThumbFailed(true);
+                            }
+                        }}
+                    />
+                )}
                 <i className="fas fa-folder-open"></i>
                 <button
                     className="relocate-course-btn"
@@ -143,7 +180,7 @@ export default function SubcourseCard({
                 >
                     <i className="fas fa-sync-alt"></i>
                 </button>
-                {subData.thumbnail && (
+                {(subData.thumbnail || subData.thumbnailFilename) && (
                     <button
                         className="remove-thumbnail-btn"
                         data-id={course.id}

@@ -11,12 +11,14 @@ import {
 import { saveCourse, refreshCourse } from '../../services/courseService.js';
 import { calculateCourseProgress } from '../../services/progressService.js';
 import { showToast, showDeleteConfirmModal } from '../../services/utils.js';
+import { loadSubcourseSnapshot, saveSubcourseSnapshot } from '../../utils/dashboardCache.js';
 
 export default function SubcourseView() {
     const { currentView, params, navigate } = useRouter();
     const {
         courses,
         loading,
+        ensureCourseLoaded,
         updateCourseTitle,
         updateCourseFaculty,
         setCourseRating,
@@ -28,6 +30,7 @@ export default function SubcourseView() {
 
     const courseId = params?.courseId;
     const basePath = params?.path || '';
+    const [directCourse, setDirectCourse] = useState(null);
 
     useEffect(() => {
         if (currentView === 'subcourse-view' && (courseId === 'master-playlist' || courseId === 'master-playlists')) {
@@ -55,15 +58,64 @@ export default function SubcourseView() {
         return () => window.removeEventListener('courseflix-hide-ignored-changed', handleIgnoredToggle);
     }, []);
 
-    // Find target course
-    const course = useMemo(() => {
-        if (!courseId || !Array.isArray(courses)) return null;
-        const found = courses.find(c => String(c.id) === String(courseId));
-        if (found) {
-            calculateCourseProgress(found, true);
+    // Immediately fetch JUST this single course from IndexedDB on F5 instead of waiting for all 14 courses
+    useEffect(() => {
+        if (currentView !== 'subcourse-view' || !courseId) {
+            setDirectCourse(null);
+            return;
         }
-        return found || null;
-    }, [courses, courseId]);
+        if (courseId === 'master-playlist' || courseId === 'master-playlists') return;
+
+        const fromList = Array.isArray(courses)
+            ? courses.find(c => String(c.id) === String(courseId))
+            : null;
+        if (fromList && !fromList.isSnapshotShell && !fromList.isSubcourseSnapshot) {
+            setDirectCourse(null);
+            return;
+        }
+
+        let cancelled = false;
+        if (typeof ensureCourseLoaded === 'function') {
+            ensureCourseLoaded(courseId).then(loaded => {
+                if (!cancelled && loaded && !loaded.isSnapshotShell) {
+                    setDirectCourse(loaded);
+                }
+            }).catch(() => {});
+        }
+        return () => {
+            cancelled = true;
+        };
+    }, [currentView, courseId, courses, ensureCourseLoaded]);
+
+    // Find target course: prefer live hydrated course -> direct single-course fetch -> frame-0 subfolder snapshot -> shell
+    const course = useMemo(() => {
+        if (!courseId) return null;
+        const fromList = Array.isArray(courses)
+            ? courses.find(c => String(c.id) === String(courseId))
+            : null;
+        if (fromList && !fromList.isSnapshotShell) {
+            calculateCourseProgress(fromList, false);
+            return fromList;
+        }
+        if (directCourse && String(directCourse.id) === String(courseId)) {
+            calculateCourseProgress(directCourse, false);
+            return directCourse;
+        }
+        const snap = loadSubcourseSnapshot(courseId);
+        if (snap) {
+            return snap;
+        }
+        return fromList || null;
+    }, [courses, courseId, directCourse]);
+
+    const isCourseHydrated = !!(course && !course.isSnapshotShell && !course.isSubcourseSnapshot);
+
+    // Keep subfolder snapshot fresh for instant next F5 reload
+    useEffect(() => {
+        if (currentView === 'subcourse-view' && isCourseHydrated) {
+            saveSubcourseSnapshot(course, basePath);
+        }
+    }, [currentView, isCourseHydrated, course, basePath]);
 
     // Extract immediate child subfolders
     const immediateSubfolders = useMemo(() => {
@@ -71,16 +123,17 @@ export default function SubcourseView() {
         return getImmediateSubfolders(course.chapters, basePath);
     }, [course, basePath]);
 
-    // Leaf folder auto-jump to player if there are 0 subfolders
+    // Leaf folder auto-jump to player ONLY after real hydrated course data is loaded
+    // (never jump prematurely while showing a snapshot shell!)
     useEffect(() => {
-        if (currentView === 'subcourse-view' && course && !loading) {
+        if (currentView === 'subcourse-view' && isCourseHydrated && !loading) {
             if (immediateSubfolders.length === 0) {
                 if (typeof window.playLectureFromAnywhere === 'function') {
                     window.playLectureFromAnywhere(course.id, null, 'subcourse-view', basePath);
                 }
             }
         }
-    }, [currentView, course, loading, immediateSubfolders.length, basePath]);
+    }, [currentView, isCourseHydrated, course, loading, immediateSubfolders.length, basePath]);
 
     // Check directory permissions if needed when entering unlinked course
     useEffect(() => {

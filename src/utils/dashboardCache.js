@@ -4,6 +4,8 @@
 
 const SNAPSHOT_KEY = 'courseflix_dashboard_snapshot_v1';
 const SNAPSHOT_VERSION = 1;
+const SUBCOURSE_SNAPSHOT_KEY = 'courseflix_subcourse_snapshot_v1';
+const PLAYER_SNAPSHOT_KEY = 'courseflix_player_snapshot_v1';
 const SERVER_UNAVAILABLE_KEY = 'courseflix_server_unavailable_v1';
 
 /**
@@ -33,6 +35,7 @@ export function isServerConfirmedAvailable() {
 
 export function markServerUnavailable() {
     if (typeof window === 'undefined') return;
+    const changed = window.__courseflixServerAvailable !== false;
     window.__courseflixServerAvailable = false;
     try {
         if (window.sessionStorage) {
@@ -41,10 +44,16 @@ export function markServerUnavailable() {
     } catch {
         // Ignore storage errors
     }
+    if (changed) {
+        try {
+            window.dispatchEvent(new CustomEvent('courseflix:server-status', { detail: { available: false } }));
+        } catch {}
+    }
 }
 
 export function markServerAvailable() {
     if (typeof window === 'undefined') return;
+    const changed = window.__courseflixServerAvailable !== true;
     window.__courseflixServerAvailable = true;
     try {
         if (window.sessionStorage) {
@@ -52,6 +61,11 @@ export function markServerAvailable() {
         }
     } catch {
         // Ignore storage errors
+    }
+    if (changed) {
+        try {
+            window.dispatchEvent(new CustomEvent('courseflix:server-status', { detail: { available: true } }));
+        } catch {}
     }
 }
 
@@ -259,4 +273,96 @@ export function stripRedundantBase64InMemory(course) {
         }
     }
     return course;
+}
+
+/**
+ * Strips base64 thumbnail blobs from a shallow clone of subCourseData so subfolder
+ * snapshots remain tiny (~1-3 KB) in localStorage.
+ */
+function stripSubCourseDataBlobs(subCourseData) {
+    if (!subCourseData || typeof subCourseData !== 'object') return {};
+    const out = {};
+    for (const [k, v] of Object.entries(subCourseData)) {
+        if (!v || typeof v !== 'object') continue;
+        const copy = { ...v };
+        if (copy.thumbnail && typeof copy.thumbnail === 'string' && copy.thumbnail.startsWith('data:')) {
+            delete copy.thumbnail;
+        }
+        delete copy.handle;
+        out[k] = copy;
+    }
+    return out;
+}
+
+/**
+ * Saves a lightweight snapshot of the currently viewed course/subfolder for 0ms F5 rendering.
+ */
+export function saveSubcourseSnapshot(course, basePath = '') {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    if (!course || course.id === undefined || course.isSnapshotShell || course.isSubcourseSnapshot) return;
+    if (!Array.isArray(course.chapters)) return;
+
+    try {
+        const snapshot = {
+            v: SNAPSHOT_VERSION,
+            savedAt: Date.now(),
+            courseId: String(course.id),
+            basePath: String(basePath || ''),
+            course: {
+                id: course.id,
+                title: course.title || 'Untitled Course',
+                facultyName: course.facultyName || '',
+                rating: course.rating || 0,
+                isIgnored: !!course.isIgnored,
+                isSplitView: !!course.isSplitView,
+                isLinked: course.isLinked !== false,
+                isCustomCourse: !!course.isCustomCourse,
+                isServerBacked: !!course.isServerBacked,
+                isYouTubeCourse: !!course.isYouTubeCourse,
+                courseType: course.courseType || undefined,
+                thumbnailFilename: course.thumbnailFilename || undefined,
+                thumbnailVersion: course.thumbnailVersion || course.updatedAt || undefined,
+                videoCount: course.videoCount || (Array.isArray(course.lectures) ? course.lectures.length : 0),
+                totalDuration: course.totalDuration || 0,
+                chapters: course.chapters.map(ch => ({ name: ch?.name || '' })),
+                subCourseData: stripSubCourseDataBlobs(course.subCourseData),
+                subCourseStats: course.subCourseStats && typeof course.subCourseStats === 'object'
+                    ? course.subCourseStats
+                    : {},
+                isSubcourseSnapshot: true
+            }
+        };
+        localStorage.setItem(SUBCOURSE_SNAPSHOT_KEY, JSON.stringify(snapshot));
+    } catch {
+        // Ignore storage quota errors
+    }
+}
+
+/**
+ * Loads the cached subfolder snapshot synchronously on F5 if it matches the active courseId.
+ */
+export function loadSubcourseSnapshot(courseId) {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined' || !courseId) return null;
+    try {
+        const raw = localStorage.getItem(SUBCOURSE_SNAPSHOT_KEY);
+        if (!raw) return null;
+        const parsed = JSON.parse(raw);
+        if (!parsed || parsed.v !== SNAPSHOT_VERSION || !parsed.course) return null;
+        if (String(parsed.courseId) !== String(courseId)) return null;
+        return { ...parsed.course, isSubcourseSnapshot: true };
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * Clears the cached player sidebar snapshot when intentionally leaving the player.
+ */
+export function clearPlayerSnapshot() {
+    if (typeof window === 'undefined' || typeof localStorage === 'undefined') return;
+    try {
+        localStorage.removeItem(PLAYER_SNAPSHOT_KEY);
+    } catch {
+        // Ignore
+    }
 }

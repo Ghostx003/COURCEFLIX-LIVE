@@ -4222,6 +4222,9 @@ window.initCourseFlix = async function() {
             currentCourse.lastPlayedLecture = { lectureId: lectureId, currentTime: startTime || 0 };
             try { getStore(STORE_NAME, 'readwrite').put(currentCourse); } catch (e) {}
 
+            // Persist exact session & lightweight playlist snapshot immediately (works even when paused or right after switching lectures)
+            persistCurrentPlayerSession(lectureId, startTime);
+
             updateMediaViewerToggleButton();
 
             // Auto-sync media viewer sidebar when switching lectures while sidebar is open
@@ -6088,28 +6091,171 @@ window.initCourseFlix = async function() {
             }
         });
         
-        setInterval(() => {
-            if (currentCourse && currentLectureLi && !videoPlayer.paused) {
-                const lectureId = currentLectureLi.dataset.lectureId;
-                const currentTime = videoPlayer.currentTime;
-                saveLectureProgress({ courseId: currentCourse.id, lectureId: lectureId, currentTime: currentTime });
-                // Also persist last played lecture to the course for cross-session resume
-                currentCourse.lastPlayedLecture = { lectureId, currentTime };
-                new Promise(r => getStore(STORE_NAME, 'readwrite').put(currentCourse).onsuccess = r);
-                const state = { view: 'player-view', courseId: currentCourse.id, lectureId, currentTime, lastView, sidebarCollapsed: lectureMenu.classList.contains('hidden'), subfolder: currentSubfolder, isGoalsPlaylist: backToLibraryBtn.dataset.view === 'goals', isMasterTopic: isMasterTopicMode, masterTopicPath: currentSubfolder || '', isMasterPlaylist: isMasterPlaylistMode, masterPlaylistId: currentMasterPlaylistId || null };
+        function getCurrentActivePlaybackTime() {
+            try {
+                const isYt = !!(currentCourse && (currentCourse.isYouTubeCourse || currentCourse.courseType === 'youtube'));
+                if (isYt && window.__courseflixYouTubePlayer && typeof window.__courseflixYouTubePlayer.getCurrentTime === 'function') {
+                    const ytTime = window.__courseflixYouTubePlayer.getCurrentTime();
+                    if (Number.isFinite(ytTime) && ytTime >= 0) return ytTime;
+                }
+            } catch (e) {}
+            return (videoPlayer && Number.isFinite(videoPlayer.currentTime)) ? videoPlayer.currentTime : 0;
+        }
+
+        function persistCurrentPlayerSession(explicitLectureId = null, explicitTime = null) {
+            if (!currentCourse) return;
+            const lectureId = explicitLectureId || currentLectureLi?.dataset?.lectureId || window.currentLectureId;
+            if (!lectureId) return;
+            const currentTime = (explicitTime !== null && Number.isFinite(explicitTime))
+                ? explicitTime
+                : getCurrentActivePlaybackTime();
+
+            const state = {
+                view: 'player-view',
+                courseId: currentCourse.id,
+                lectureId,
+                currentTime,
+                lastView,
+                sidebarCollapsed: !!(lectureMenu && lectureMenu.classList.contains('hidden')),
+                subfolder: currentSubfolder,
+                isGoalsPlaylist: !!(backToLibraryBtn && backToLibraryBtn.dataset.view === 'goals'),
+                isMasterTopic: !!isMasterTopicMode,
+                masterTopicPath: currentSubfolder || '',
+                isMasterPlaylist: !!isMasterPlaylistMode,
+                masterPlaylistId: currentMasterPlaylistId || null
+            };
+            try {
                 sessionStorage.setItem('courseflixState', JSON.stringify(state));
+            } catch (e) {}
+
+            // Save tiny structured sidebar snapshot for instant 0ms F5 paint (no base64, no HTML strings)
+            try {
+                const chEls = chapterListDiv ? Array.from(chapterListDiv.querySelectorAll('.chapter')).slice(0, 60) : [];
+                const chapters = chEls.map(chEl => {
+                    const titleEl = chEl.querySelector('.chapter-title-text');
+                    const durEl = chEl.querySelector('.chapter-duration');
+                    const liEls = Array.from(chEl.querySelectorAll('li[data-lecture-id]')).slice(0, 120);
+                    const lectures = liEls.map(li => {
+                        const nameEl = li.querySelector('.lecture-name');
+                        const lDurEl = li.querySelector('.lecture-duration');
+                        return {
+                            id: li.dataset.lectureId || '',
+                            name: nameEl ? nameEl.textContent : (li.textContent || '').trim(),
+                            duration: lDurEl ? lDurEl.textContent : '',
+                            completed: li.classList.contains('completed'),
+                            active: String(li.dataset.lectureId) === String(lectureId)
+                        };
+                    });
+                    return {
+                        name: titleEl ? titleEl.textContent : (chEl.dataset.chapterName || 'Lectures'),
+                        duration: durEl ? durEl.textContent : '',
+                        open: chEl.classList.contains('open'),
+                        lectures
+                    };
+                });
+                const snap = {
+                    v: 1,
+                    courseId: String(currentCourse.id),
+                    lectureId: String(lectureId),
+                    courseTitle: courseTitleMenu ? courseTitleMenu.textContent : (currentCourse.title || ''),
+                    backText: backToLibraryBtn ? backToLibraryBtn.textContent : '← Back to Courses',
+                    sidebarCollapsed: state.sidebarCollapsed,
+                    chapters
+                };
+                localStorage.setItem('courseflix_player_snapshot_v1', JSON.stringify(snap));
+            } catch (e) {}
+        }
+
+        function paintPlayerSnapshotInstant(savedState) {
+            if (!savedState) return false;
+            try {
+                const raw = localStorage.getItem('courseflix_player_snapshot_v1');
+                if (!raw) return false;
+                const snap = JSON.parse(raw);
+                if (!snap || snap.v !== 1) return false;
+                if (String(snap.courseId) !== String(savedState.courseId)) return false;
+
+                if (lectureMenu && sidebarToggleBtn) {
+                    const collapsed = !!savedState.sidebarCollapsed;
+                    lectureMenu.classList.toggle('hidden', collapsed);
+                    sidebarToggleBtn.classList.toggle('collapsed', collapsed);
+                }
+                if (courseTitleMenu && snap.courseTitle) {
+                    courseTitleMenu.textContent = snap.courseTitle;
+                }
+                if (backToLibraryBtn && snap.backText) {
+                    backToLibraryBtn.textContent = snap.backText;
+                }
+                if (chapterListDiv && Array.isArray(snap.chapters) && snap.chapters.length > 0) {
+                    const frag = document.createDocumentFragment();
+                    snap.chapters.forEach(ch => {
+                        const chDiv = document.createElement('div');
+                        chDiv.className = ch.open ? 'chapter open' : 'chapter';
+                        const chTitle = document.createElement('div');
+                        chTitle.className = 'chapter-title';
+                        const chevron = document.createElement('i');
+                        chevron.className = 'fas fa-chevron-right';
+                        const titleSpan = document.createElement('span');
+                        titleSpan.className = 'chapter-title-text';
+                        titleSpan.textContent = ch.name || 'Lectures';
+                        const durSpan = document.createElement('span');
+                        durSpan.className = 'chapter-duration';
+                        durSpan.textContent = ch.duration || '';
+                        chTitle.appendChild(chevron);
+                        chTitle.appendChild(titleSpan);
+                        chTitle.appendChild(durSpan);
+                        chDiv.appendChild(chTitle);
+
+                        const ul = document.createElement('ul');
+                        ul.className = 'lecture-list';
+                        (ch.lectures || []).forEach(lec => {
+                            const li = document.createElement('li');
+                            li.dataset.lectureId = lec.id || '';
+                            if (lec.completed) li.classList.add('completed');
+                            if (lec.active || String(lec.id) === String(savedState.lectureId)) li.classList.add('active');
+                            const nSpan = document.createElement('span');
+                            nSpan.className = 'lecture-name';
+                            nSpan.textContent = lec.name || '';
+                            const dSpan = document.createElement('span');
+                            dSpan.className = 'lecture-duration';
+                            dSpan.textContent = lec.duration || '';
+                            li.appendChild(nSpan);
+                            li.appendChild(dSpan);
+                            ul.appendChild(li);
+                        });
+                        chDiv.appendChild(ul);
+                        frag.appendChild(chDiv);
+                    });
+                    chapterListDiv.textContent = '';
+                    chapterListDiv.appendChild(frag);
+                    return true;
+                }
+            } catch (e) {}
+            return false;
+        }
+
+        setInterval(() => {
+            if (currentCourse && currentLectureLi) {
+                const isYt = !!(currentCourse.isYouTubeCourse || currentCourse.courseType === 'youtube');
+                if (!isYt && videoPlayer && videoPlayer.paused) return;
+                const lectureId = currentLectureLi.dataset.lectureId;
+                const currentTime = getCurrentActivePlaybackTime();
+                if (!isYt) {
+                    saveLectureProgress({ courseId: currentCourse.id, lectureId: lectureId, currentTime: currentTime });
+                }
+                currentCourse.lastPlayedLecture = { lectureId, currentTime };
+                try { getStore(STORE_NAME, 'readwrite').put(currentCourse); } catch (e) {}
+                persistCurrentPlayerSession(lectureId, currentTime);
             }
         }, 5000);
 
         window.addEventListener('beforeunload', () => {
             if (document.querySelector('.view.active')?.id === 'player-view' && currentCourse && currentLectureLi) {
                 const lectureId = currentLectureLi.dataset.lectureId;
-                const currentTime = videoPlayer.currentTime;
-                // Save last played lecture synchronously via the existing course object
+                const currentTime = getCurrentActivePlaybackTime();
                 currentCourse.lastPlayedLecture = { lectureId, currentTime };
                 try { getStore(STORE_NAME, 'readwrite').put(currentCourse); } catch(e) {}
-                const state = { view: 'player-view', courseId: currentCourse.id, lectureId, currentTime, lastView, sidebarCollapsed: lectureMenu.classList.contains('hidden'), subfolder: currentSubfolder, isGoalsPlaylist: backToLibraryBtn.dataset.view === 'goals', isMasterTopic: isMasterTopicMode, masterTopicPath: currentSubfolder || '', isMasterPlaylist: isMasterPlaylistMode, masterPlaylistId: currentMasterPlaylistId || null };
-                sessionStorage.setItem('courseflixState', JSON.stringify(state));
+                persistCurrentPlayerSession(lectureId, currentTime);
             }
         });
         
@@ -12515,11 +12661,66 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 switchView(initialTargetView, false);
             }
 
+            // Frame-0 instant playlist restore BEFORE opening IndexedDB (zero blank flash on F5!)
+            const navEntriesEarly = performance.getEntriesByType("navigation");
+            const isReloadEarly = navEntriesEarly.length > 0 && navEntriesEarly[0].type === "reload";
+            const isFromExternalEarly = navEntriesEarly.length > 0 && navEntriesEarly[0].type === "navigate" && document.referrer && !document.referrer.endsWith('index.html');
+            const isExplicitNavEarly = !isReloadEarly && (isFromExternalEarly || (window.location.hash && window.location.hash !== '#player-view'));
+            let paintedPlayerSnapshot = false;
+            if (!isExplicitNavEarly && savedStateParsed && savedStateParsed.view === 'player-view' && savedStateParsed.courseId) {
+                paintedPlayerSnapshot = paintPlayerSnapshotInstant(savedStateParsed);
+            }
+
             await openDB();
-            await Promise.all([
-                loadAllProgress(),
-                loadCoursesFromDB()
-            ]);
+
+            // Fast single-course restore path for regular/subfolder/YouTube playlists:
+            // Loads ONLY the active course from IndexedDB (~5-20ms) instead of waiting ~4.5s for all 14 courses!
+            let fastRestoredPlayer = false;
+            if (
+                !isExplicitNavEarly &&
+                savedStateParsed &&
+                savedStateParsed.view === 'player-view' &&
+                savedStateParsed.courseId &&
+                savedStateParsed.lectureId &&
+                !savedStateParsed.isMasterPlaylist &&
+                !savedStateParsed.isMasterTopic &&
+                !savedStateParsed.isGoalsPlaylist
+            ) {
+                try {
+                    const targetKey = parseCourseId(savedStateParsed.courseId);
+                    const singleCourse = await new Promise(resolve => {
+                        const req = getStore(STORE_NAME, 'readonly').get(targetKey);
+                        req.onsuccess = e => resolve(e.target.result || null);
+                        req.onerror = () => resolve(null);
+                    });
+                    if (singleCourse) {
+                        if (!Array.isArray(courses)) courses = [];
+                        const existingIdx = courses.findIndex(c => String(c.id) === String(singleCourse.id));
+                        if (existingIdx !== -1) courses[existingIdx] = singleCourse;
+                        else courses.push(singleCourse);
+                        window.courses = courses;
+
+                        if (lectureMenu && sidebarToggleBtn) {
+                            const collapsed = !!savedStateParsed.sidebarCollapsed;
+                            lectureMenu.classList.toggle('hidden', collapsed);
+                            sidebarToggleBtn.classList.toggle('collapsed', collapsed);
+                        }
+                        await renderPlayer(savedStateParsed.courseId, savedStateParsed.lectureId, savedStateParsed.lastView, savedStateParsed.currentTime, savedStateParsed.subfolder);
+                        fastRestoredPlayer = true;
+                        // Hydrate full catalog & progress quietly in the background
+                        Promise.all([loadAllProgress(), loadCoursesFromDB()]).catch(() => {});
+                    }
+                } catch (e) {
+                    console.warn('[CourseFlix] Fast player restore fallback:', e);
+                }
+            }
+
+            if (!fastRestoredPlayer) {
+                await Promise.all([
+                    loadAllProgress(),
+                    loadCoursesFromDB()
+                ]);
+            }
             
             const urlParams = new URLSearchParams(window.location.search);
             if (urlParams.has('playGoalsPlaylist')) {
@@ -12536,10 +12737,10 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 return;
             }
             
-            let sessionRestored = false;
+            let sessionRestored = fastRestoredPlayer;
             const savedStateJSON = sessionStorage.getItem('courseflixState');
             // Always try to restore the player session so a refresh doesn't lose context
-            if (savedStateJSON) {
+            if (!sessionRestored && savedStateJSON) {
                 const navEntries = performance.getEntriesByType("navigation");
                 const isReload = navEntries.length > 0 && navEntries[0].type === "reload";
                 const isFromExternalPage = navEntries.length > 0 && navEntries[0].type === "navigate" && document.referrer && !document.referrer.endsWith('index.html');
@@ -12550,8 +12751,11 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 } else {
                     const savedState = JSON.parse(savedStateJSON);
                     if (savedState.view === 'player-view' && savedState.courseId && savedState.lectureId) {
-                        if (lectureMenu) lectureMenu.classList.remove('hidden');
-                        if (sidebarToggleBtn) sidebarToggleBtn.classList.remove('collapsed');
+                        if (lectureMenu && sidebarToggleBtn) {
+                            const collapsed = !!savedState.sidebarCollapsed;
+                            lectureMenu.classList.toggle('hidden', collapsed);
+                            sidebarToggleBtn.classList.toggle('collapsed', collapsed);
+                        }
                         const courseExists = courses.some(c => String(c.id) === String(savedState.courseId));
                         if (courseExists) {
                           if (savedState.isMasterPlaylist) {

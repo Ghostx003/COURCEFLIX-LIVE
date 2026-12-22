@@ -24,6 +24,7 @@ export function handleLeavingPlayer(options = { clearSession: true }) {
     if (options && options.clearSession) {
         try {
             sessionStorage.removeItem('courseflixState');
+            localStorage.removeItem('courseflix_player_snapshot_v1');
         } catch (e) {}
     }
 
