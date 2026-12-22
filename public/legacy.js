@@ -9116,12 +9116,46 @@ window.initCourseFlix = async function() {
         
         document.addEventListener('keydown', (e) => { 
             const doubtOverlay = document.getElementById('doubt-full-overlay');
+            const activeInputEarly = document.querySelector('input:focus, textarea:focus, [contenteditable="true"]:focus');
             if (doubtOverlay && !doubtOverlay.classList.contains('hidden')) {
                 if (e.key === 'Escape') {
                     doubtOverlay.classList.add('hidden');
                     if (typeof activeDoubtId !== 'undefined') activeDoubtId = null;
+                    return;
+                }
+                if (!activeInputEarly && e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    if (typeof navigateDoubt === 'function') navigateDoubt(-1);
+                    return;
+                }
+                if (!activeInputEarly && e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    if (typeof navigateDoubt === 'function') navigateDoubt(1);
+                    return;
                 }
                 return;
+            }
+
+            // Arrow navigation inside Doubts Playlist Mode
+            const doubtsViewEl = document.getElementById('doubts-view');
+            const doubtsDetailEl = document.getElementById('doubts-detail-container');
+            const doubtsPlaylistEl = document.getElementById('doubts-playlist-workspace');
+            if (
+                !activeInputEarly &&
+                doubtsViewEl && doubtsViewEl.classList.contains('active') &&
+                doubtsDetailEl && !doubtsDetailEl.classList.contains('hidden') &&
+                doubtsPlaylistEl && !doubtsPlaylistEl.classList.contains('hidden')
+            ) {
+                if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    if (typeof navigateDoubt === 'function') navigateDoubt(-1);
+                    return;
+                }
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    if (typeof navigateDoubt === 'function') navigateDoubt(1);
+                    return;
+                }
             }
 
             const activeModal = document.querySelector('.modal-overlay:not(.hidden)');
@@ -11467,6 +11501,206 @@ window.initCourseFlix = async function() {
         }
         window.renderHistoryView = renderHistoryView;
 
+        let activeDoubtId = null;
+        let currentDoubtsList = [];
+        let currentDoubtCourseId = null;
+        let currentDoubtSubfolder = '';
+        let activeDoubtIndex = -1;
+        let doubtsViewMode = (() => {
+            try {
+                const saved = localStorage.getItem('courseflix_doubts_view_mode');
+                return saved === 'grid' || saved === 'playlist' ? saved : 'playlist';
+            } catch {
+                return 'playlist';
+            }
+        })();
+
+        function escapeDoubtHtml(str) {
+            return String(str || '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function resolveDoubtFolderThumb(course, subfolder) {
+            if (!course) return null;
+            const serverLive = typeof window !== 'undefined' && window.__courseflixServerAvailable === true;
+            if (subfolder && course.subCourseData) {
+                const parts = subfolder.split('/');
+                for (let i = parts.length; i > 0; i--) {
+                    const p = parts.slice(0, i).join('/');
+                    const entry = course.subCourseData[p];
+                    if (entry?.thumbnail) return entry.thumbnail;
+                    if (serverLive && entry?.thumbnailFilename) return `/api/sub_thumbnails/${encodeURIComponent(entry.thumbnailFilename)}`;
+                }
+            }
+            if (course.thumbnail) return course.thumbnail;
+            if (serverLive && course.thumbnailFilename) return `/api/thumbnails/${encodeURIComponent(course.thumbnailFilename)}`;
+            return null;
+        }
+
+        function applyDoubtsViewModeUI() {
+            const grid = document.getElementById('doubts-specific-grid');
+            const workspace = document.getElementById('doubts-playlist-workspace');
+            const gridBtn = document.getElementById('doubts-mode-grid-btn');
+            const playlistBtn = document.getElementById('doubts-mode-playlist-btn');
+            const isPlaylist = doubtsViewMode === 'playlist';
+            if (grid) grid.classList.toggle('hidden', isPlaylist);
+            if (workspace) workspace.classList.toggle('hidden', !isPlaylist);
+            if (gridBtn) gridBtn.classList.toggle('active', !isPlaylist);
+            if (playlistBtn) playlistBtn.classList.toggle('active', isPlaylist);
+        }
+
+        function setDoubtsViewMode(mode) {
+            doubtsViewMode = mode === 'grid' ? 'grid' : 'playlist';
+            try { localStorage.setItem('courseflix_doubts_view_mode', doubtsViewMode); } catch {}
+            applyDoubtsViewModeUI();
+            if (doubtsViewMode === 'playlist' && currentDoubtsList.length > 0) {
+                selectDoubtByIndex(activeDoubtIndex >= 0 ? activeDoubtIndex : 0, false);
+            }
+        }
+
+        function updateDoubtNavControls() {
+            const total = currentDoubtsList.length;
+            const pos = total > 0 && activeDoubtIndex >= 0 ? activeDoubtIndex + 1 : 0;
+            const label = `${pos} / ${total}`;
+
+            const stageCounter = document.getElementById('doubts-stage-counter');
+            if (stageCounter) stageCounter.textContent = label;
+            const overlayCounter = document.getElementById('doubt-overlay-counter');
+            if (overlayCounter) overlayCounter.textContent = label;
+
+            const disablePrev = total <= 1 || activeDoubtIndex <= 0;
+            const disableNext = total <= 1 || activeDoubtIndex >= total - 1;
+            const sPrev = document.getElementById('doubts-stage-prev-btn');
+            const sNext = document.getElementById('doubts-stage-next-btn');
+            const oPrev = document.getElementById('doubt-prev-btn');
+            const oNext = document.getElementById('doubt-next-btn');
+            if (sPrev) sPrev.disabled = disablePrev;
+            if (sNext) sNext.disabled = disableNext;
+            if (oPrev) oPrev.disabled = disablePrev;
+            if (oNext) oNext.disabled = disableNext;
+        }
+
+        function renderDoubtsPlaylistSidebar() {
+            const listEl = document.getElementById('doubts-playlist-list');
+            const countEl = document.getElementById('doubts-playlist-sidebar-count');
+            if (countEl) countEl.textContent = String(currentDoubtsList.length);
+            if (!listEl) return;
+            listEl.innerHTML = '';
+
+            if (currentDoubtsList.length === 0) {
+                listEl.innerHTML = '<div class="doubts-playlist-empty">No doubts in this folder yet.</div>';
+                return;
+            }
+
+            const frag = document.createDocumentFragment();
+            currentDoubtsList.forEach((d, idx) => {
+                const item = document.createElement('button');
+                item.type = 'button';
+                item.className = `doubts-playlist-item${idx === activeDoubtIndex ? ' active' : ''}`;
+                item.dataset.doubtIndex = String(idx);
+                item.dataset.id = String(d.id);
+                const commentSnippet = (d.comment || '').trim() || `Doubt #${idx + 1}`;
+                const tags = Array.isArray(d.tags) ? d.tags.slice(0, 2) : [];
+                const tagsHtml = tags.map(t => `<span class="doubt-mini-tag">${escapeDoubtHtml(t)}</span>`).join('');
+                item.innerHTML = `
+                    <div class="doubts-playlist-thumb">
+                        <img src="${d.image}" alt="" loading="lazy" decoding="async" />
+                        <span class="doubts-playlist-index">${idx + 1}</span>
+                    </div>
+                    <div class="doubts-playlist-item-body">
+                        <div class="doubts-playlist-item-title">${escapeDoubtHtml(commentSnippet)}</div>
+                        <div class="doubts-playlist-item-meta">
+                            <span class="doubts-playlist-item-time"><i class="fas fa-play-circle"></i> ${formatTime(d.timestamp)}</span>
+                            ${tagsHtml}
+                        </div>
+                    </div>`;
+                frag.appendChild(item);
+            });
+            listEl.appendChild(frag);
+        }
+
+        function renderDoubtsStage(d) {
+            const img = document.getElementById('doubts-stage-img');
+            const commentEl = document.getElementById('doubts-stage-comment');
+            const tagsEl = document.getElementById('doubts-stage-tags');
+            const timeSpan = document.getElementById('doubts-stage-time');
+            const jumpBtn = document.getElementById('doubts-stage-jump-btn');
+            const delBtn = document.getElementById('doubts-stage-delete-btn');
+            if (!d) {
+                if (img) img.src = 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+                if (commentEl) commentEl.textContent = 'No doubts captured in this folder yet.';
+                if (tagsEl) tagsEl.innerHTML = '';
+                return;
+            }
+            if (img) img.src = d.image;
+            if (commentEl) commentEl.textContent = (d.comment || '').trim() || 'No comment added yet. Click "Details" to add notes or tags.';
+            if (tagsEl) {
+                tagsEl.innerHTML = (Array.isArray(d.tags) ? d.tags : [])
+                    .map(t => `<span class="doubt-tag static">${escapeDoubtHtml(t)}</span>`)
+                    .join('');
+            }
+            if (timeSpan) timeSpan.textContent = formatTime(d.timestamp);
+            if (jumpBtn) {
+                jumpBtn.dataset.id = d.id;
+                jumpBtn.dataset.c = d.courseId;
+                jumpBtn.dataset.s = d.subfolder || '';
+                jumpBtn.dataset.l = d.lectureId;
+                jumpBtn.dataset.t = d.timestamp;
+            }
+            if (delBtn) delBtn.dataset.id = d.id;
+        }
+
+        function selectDoubtByIndex(index, syncOverlay = false) {
+            if (!currentDoubtsList.length) {
+                activeDoubtIndex = -1;
+                activeDoubtId = null;
+                renderDoubtsStage(null);
+                updateDoubtNavControls();
+                return;
+            }
+            const clamped = Math.max(0, Math.min(currentDoubtsList.length - 1, index));
+            activeDoubtIndex = clamped;
+            const d = currentDoubtsList[clamped];
+            activeDoubtId = d.id;
+
+            // Update active highlight & scroll into view inside playlist sidebar
+            const listEl = document.getElementById('doubts-playlist-list');
+            if (listEl) {
+                listEl.querySelectorAll('.doubts-playlist-item.active').forEach(el => el.classList.remove('active'));
+                const target = listEl.querySelector(`.doubts-playlist-item[data-doubt-index="${clamped}"]`);
+                if (target) {
+                    target.classList.add('active');
+                    try { target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); } catch {}
+                }
+            }
+
+            renderDoubtsStage(d);
+            updateDoubtNavControls();
+
+            const overlay = document.getElementById('doubt-full-overlay');
+            if (syncOverlay || (overlay && !overlay.classList.contains('hidden'))) {
+                const fullImg = document.getElementById('doubt-full-img');
+                if (fullImg) fullImg.src = d.image;
+                const commentInput = document.getElementById('doubt-comment-input');
+                if (commentInput) commentInput.value = d.comment || '';
+                renderDoubtTags(d.tags || []);
+                const tagInput = document.getElementById('doubt-tag-input');
+                if (tagInput) tagInput.value = '';
+                if (overlay && syncOverlay) overlay.classList.remove('hidden');
+            }
+        }
+
+        function navigateDoubt(delta) {
+            if (!currentDoubtsList.length) return;
+            const nextIdx = activeDoubtIndex + delta;
+            if (nextIdx < 0 || nextIdx >= currentDoubtsList.length) return;
+            selectDoubtByIndex(nextIdx, false);
+        }
+        window.navigateDoubt = navigateDoubt;
+
         async function renderDoubtsCourseSelectionView() {
             const t0 = performance.now();
             nav.classList.remove('hidden');
@@ -11475,12 +11709,16 @@ window.initCourseFlix = async function() {
             const doubtsListContainer = document.getElementById('doubts-list-container');
             if (doubtsListContainer) doubtsListContainer.classList.remove('hidden');
             const grid = document.getElementById('doubts-course-grid');
+            const totalBadge = document.getElementById('doubts-total-badge');
             if (!grid) return;
             grid.innerHTML = '';
             
             const allDoubts = await new Promise(r => getStore(DOUBTS_STORE, 'readonly').getAll().onsuccess = e => r(e.target.result));
+            const totalCount = Array.isArray(allDoubts) ? allDoubts.length : 0;
+            if (totalBadge) totalBadge.textContent = `${totalCount} ${totalCount === 1 ? 'doubt' : 'doubts'}`;
+
             if (!allDoubts || allDoubts.length === 0) {
-                grid.innerHTML = '<p id="no-content-message">No doubts captured yet. Press "s" while playing a video to take a screenshot.</p>';
+                grid.innerHTML = '<div class="doubts-empty-state"><i class="fas fa-camera"></i><h3>No doubts captured yet</h3><p>Press <strong>S</strong> while watching any lecture to capture a doubt snapshot.</p></div>';
                 const tEnd = performance.now();
                 console.log(`[CourseFlix View Perf] Doubts: TOTAL ${(tEnd - t0).toFixed(2)} ms (empty)`);
                 return;
@@ -11503,42 +11741,28 @@ window.initCourseFlix = async function() {
                 if (!course) continue;
                 
                 const count = group.items.length;
-                let thumb = course.thumbnail;
-                let hierarchyText = course.title;
-                
+                const thumb = resolveDoubtFolderThumb(course, group.subfolder);
+                let hierarchyText = escapeDoubtHtml(course.title);
                 if (group.subfolder) {
-                    hierarchyText += ` &raquo; ${getSubfolderDisplayName(course, group.subfolder)}`;
-                    if (course.subCourseData) {
-                        let tempThumb = null;
-                        if (course.subCourseData[group.subfolder] && course.subCourseData[group.subfolder].thumbnail) {
-                            tempThumb = course.subCourseData[group.subfolder].thumbnail;
-                        }
-                        if (!tempThumb) {
-                            const parts = group.subfolder.split('/');
-                            for (let i = parts.length - 1; i > 0; i--) {
-                                const parentPath = parts.slice(0, i).join('/');
-                                if (course.subCourseData[parentPath] && course.subCourseData[parentPath].thumbnail) {
-                                    tempThumb = course.subCourseData[parentPath].thumbnail;
-                                    break;
-                                }
-                            }
-                        }
-                        if (tempThumb) thumb = tempThumb;
-                    }
+                    hierarchyText += ` <span class="doubts-crumb-sep">&rsaquo;</span> ${escapeDoubtHtml(getSubfolderDisplayName(course, group.subfolder))}`;
                 }
                 
                 const card = document.createElement('div');
-                card.className = 'course-card';
+                card.className = 'course-card doubts-folder-card';
                 card.innerHTML = `
-                    <div class="thumbnail-placeholder ${thumb ? 'has-thumbnail' : ''}" style="${thumb ? `background-image: url('${thumb}')` : ''}">
-                         <i class="fas fa-question-circle" style="font-size: 3rem;"></i>
+                    <div class="thumbnail-placeholder ${thumb ? 'has-thumbnail' : ''}">
+                        ${thumb ? `<img src="${thumb}" alt="" class="course-card-thumb-img is-loaded" loading="${thumb.startsWith('data:') ? 'eager' : 'lazy'}" decoding="async" />` : ''}
+                        <i class="fas fa-circle-question"></i>
+                        <span class="doubts-card-count-badge">${count} ${count === 1 ? 'doubt' : 'doubts'}</span>
                     </div>
                     <div class="course-info" style="justify-content: space-between;">
                         <div>
-                            <h3 style="font-size: 1.1rem;">${hierarchyText}</h3>
-                            <div class="doubt-green-text" style="margin-top: 8px;">${count} doubts</div>
+                            <h3 class="doubts-folder-title">${hierarchyText}</h3>
+                            <p class="doubts-folder-meta">${count} captured ${count === 1 ? 'snapshot' : 'snapshots'}</p>
                         </div>
-                        <button class="primary-btn enter-doubt-btn" style="margin-top: 12px; width: 100%;" data-c="${group.courseId}" data-s="${group.subfolder}">Enter</button>
+                        <button class="primary-btn enter-doubt-btn" style="margin-top: 12px; width: 100%; justify-content: center;" data-c="${group.courseId}" data-s="${escapeDoubtHtml(group.subfolder)}">
+                            <i class="fas fa-folder-open" style="margin-right:6px;"></i> Open Doubts
+                        </button>
                     </div>`;
                 grid.appendChild(card);
             }
@@ -11548,51 +11772,81 @@ window.initCourseFlix = async function() {
         window.renderDoubtsCourseSelectionView = renderDoubtsCourseSelectionView;
         
         async function renderDoubtsDetailView(courseId, subfolder) {
+            currentDoubtCourseId = courseId;
+            currentDoubtSubfolder = (subfolder || '').trim().replace(/\/+$/, '');
+
             const listContainer = document.getElementById('doubts-list-container');
             if (listContainer) listContainer.classList.add('hidden');
             const detailContainer = document.getElementById('doubts-detail-container');
             if (detailContainer) detailContainer.classList.remove('hidden');
             
             const course = courses.find(c => String(c.id) === String(courseId));
-            const subTitle = (subfolder && course) ? ` &raquo; ${getSubfolderDisplayName(course, subfolder)}` : '';
+            const subTitle = (currentDoubtSubfolder && course) ? ` &rsaquo; ${escapeDoubtHtml(getSubfolderDisplayName(course, currentDoubtSubfolder))}` : '';
             const titleEl = document.getElementById('doubts-detail-title');
-            if (titleEl) titleEl.innerHTML = `${course ? course.title : 'Course'}${subTitle}`;
+            if (titleEl) titleEl.innerHTML = `${escapeDoubtHtml(course ? course.title : 'Course')}${subTitle}`;
             
             const grid = document.getElementById('doubts-specific-grid');
             if (!grid) return;
             grid.innerHTML = '';
             
             const allDoubts = await new Promise(r => getStore(DOUBTS_STORE, 'readonly').getAll().onsuccess = e => r(e.target.result));
-            const normTargetSub = (subfolder || '').trim().replace(/\/+$/, '');
             const filtered = (allDoubts || []).filter(d => {
                 const normDoubtSub = (d.subfolder || '').trim().replace(/\/+$/, '');
-                return String(d.courseId) === String(courseId) && normDoubtSub === normTargetSub;
+                return String(d.courseId) === String(courseId) && normDoubtSub === currentDoubtSubfolder;
             });
-            
+            filtered.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+            currentDoubtsList = filtered;
+
+            const countBadge = document.getElementById('doubts-detail-count');
+            if (countBadge) countBadge.textContent = `${filtered.length} ${filtered.length === 1 ? 'doubt' : 'doubts'}`;
+
             if (filtered.length === 0) {
-                grid.innerHTML = '<p id="no-content-message">No doubts found in this category.</p>';
+                activeDoubtIndex = -1;
+                activeDoubtId = null;
+                grid.innerHTML = '<div class="doubts-empty-state"><i class="fas fa-images"></i><h3>No doubts in this folder</h3><p>Press <strong>S</strong> during a lecture to add a snapshot here.</p></div>';
+                renderDoubtsPlaylistSidebar();
+                renderDoubtsStage(null);
+                updateDoubtNavControls();
+                applyDoubtsViewModeUI();
                 return;
             }
             
-            filtered.sort((a,b) => b.createdAt - a.createdAt).forEach(d => {
+            filtered.forEach((d, idx) => {
                 const card = document.createElement('div');
                 card.className = 'doubt-card';
                 card.dataset.id = d.id;
+                card.dataset.doubtIndex = String(idx);
+                const commentSnippet = (d.comment || '').trim();
+                const tags = Array.isArray(d.tags) ? d.tags.slice(0, 3) : [];
                 card.innerHTML = `
                     <button class="delete-doubt-btn" data-id="${d.id}" title="Delete Doubt"><i class="fas fa-trash"></i></button>
-                    <img src="${d.image}" alt="Doubt Snapshot">
+                    <div class="doubt-card-img-wrap">
+                        <img src="${d.image}" alt="Doubt Snapshot" loading="lazy" decoding="async">
+                        <span class="doubt-card-index">#${idx + 1}</span>
+                    </div>
                     <div class="doubt-meta">
-                        <span class="doubt-timestamp" data-id="${d.id}" data-c="${d.courseId}" data-s="${d.subfolder || ''}" data-l="${d.lectureId}" data-t="${d.timestamp}">
+                        <span class="doubt-timestamp" data-id="${d.id}" data-c="${d.courseId}" data-s="${escapeDoubtHtml(d.subfolder || '')}" data-l="${d.lectureId}" data-t="${d.timestamp}">
                             <i class="fas fa-play-circle"></i> ${formatTime(d.timestamp)}
                         </span>
+                        ${commentSnippet ? `<span class="doubt-card-comment">${escapeDoubtHtml(commentSnippet)}</span>` : ''}
+                        ${tags.length ? `<div class="doubt-card-tags">${tags.map(t => `<span class="doubt-mini-tag">${escapeDoubtHtml(t)}</span>`).join('')}</div>` : ''}
                     </div>`;
                 grid.appendChild(card);
             });
+
+            renderDoubtsPlaylistSidebar();
+            const keepIdx = activeDoubtId ? filtered.findIndex(d => String(d.id) === String(activeDoubtId)) : 0;
+            selectDoubtByIndex(keepIdx >= 0 ? keepIdx : 0, false);
+            applyDoubtsViewModeUI();
         }
         window.renderDoubtsDetailView = renderDoubtsDetailView;
         
-        let activeDoubtId = null;
         async function openDoubtFullscreen(doubtId) {
+            const idx = currentDoubtsList.findIndex(d => String(d.id) === String(doubtId));
+            if (idx >= 0) {
+                selectDoubtByIndex(idx, true);
+                return;
+            }
             const d = await new Promise(r => getStore(DOUBTS_STORE, 'readonly').get(parseInt(doubtId)).onsuccess = e => r(e.target.result));
             if (!d) return;
             activeDoubtId = d.id;
@@ -11607,6 +11861,7 @@ window.initCourseFlix = async function() {
             
             const overlay = document.getElementById('doubt-full-overlay');
             if (overlay) overlay.classList.remove('hidden');
+            updateDoubtNavControls();
         }
         
         function renderDoubtTags(tags) {
@@ -11686,6 +11941,33 @@ window.initCourseFlix = async function() {
                 const link = e.target.closest('.history-play-link');
                 playLectureFromAnywhere(link.dataset.course, link.dataset.lecture, 'history-view', link.dataset.subfolder || null);
             }
+            if (e.target.closest('#doubts-mode-grid-btn')) {
+                setDoubtsViewMode('grid');
+                return;
+            }
+            if (e.target.closest('#doubts-mode-playlist-btn')) {
+                setDoubtsViewMode('playlist');
+                return;
+            }
+            if (e.target.closest('.doubts-playlist-item')) {
+                const idx = parseInt(e.target.closest('.doubts-playlist-item').dataset.doubtIndex, 10);
+                if (!Number.isNaN(idx)) selectDoubtByIndex(idx, false);
+                return;
+            }
+            if (e.target.closest('#doubts-stage-prev-btn') || e.target.closest('#doubt-prev-btn')) {
+                navigateDoubt(-1);
+                return;
+            }
+            if (e.target.closest('#doubts-stage-next-btn') || e.target.closest('#doubt-next-btn')) {
+                navigateDoubt(1);
+                return;
+            }
+            if (e.target.closest('#doubts-stage-edit-btn') || e.target.closest('#doubts-stage-img')) {
+                if (activeDoubtId !== null && activeDoubtId !== undefined) {
+                    openDoubtFullscreen(activeDoubtId);
+                }
+                return;
+            }
             if (e.target.closest('.enter-doubt-btn')) {
                 const btn = e.target.closest('.enter-doubt-btn');
                 renderDoubtsDetailView(btn.dataset.c, btn.dataset.s);
@@ -11699,10 +11981,11 @@ window.initCourseFlix = async function() {
             }
             if (e.target.closest('.close-doubt-full-btn')) {
                 document.getElementById('doubt-full-overlay').classList.add('hidden');
-                activeDoubtId = null;
             }
-            if (e.target.closest('.delete-doubt-btn')) {
-                const id = parseInt(e.target.closest('.delete-doubt-btn').dataset.id);
+            if (e.target.closest('.delete-doubt-btn') || e.target.closest('#doubts-stage-delete-btn')) {
+                const delTarget = e.target.closest('.delete-doubt-btn') || e.target.closest('#doubts-stage-delete-btn');
+                const id = parseInt(delTarget.dataset.id);
+                if (!id) return;
                 if (confirm('Are you sure you want to delete this doubt snapshot?')) {
                     await new Promise(r => getStore(DOUBTS_STORE, 'readwrite').delete(id).onsuccess = r);
                     try {
@@ -11711,19 +11994,15 @@ window.initCourseFlix = async function() {
                         localStorage.setItem('doubtsDashboard', JSON.stringify(progressDoubts));
                         window.dispatchEvent(new Event('doubtsUpdated'));
                     } catch (err) {}
-                    // Rerender the active view logic
-                    if (!document.getElementById('doubts-detail-container').classList.contains('hidden')) {
-                         const headerSpan = document.querySelector('#doubt-timestamp'); // hacky but just re-render is better
-                         const backBtn = document.getElementById('back-to-doubts-grid');
-                         // We can just rely on user re-entering or refresh group
-                         const courseId = parseInt(document.querySelector('.doubt-timestamp')?.dataset.c);
-                         if(courseId) renderDoubtsDetailView(courseId, document.querySelector('.doubt-timestamp').dataset.s);
-                         else renderDoubtsCourseSelectionView();
-                    } else renderDoubtsCourseSelectionView();
+                    if (currentDoubtCourseId !== null && !document.getElementById('doubts-detail-container').classList.contains('hidden')) {
+                        await renderDoubtsDetailView(currentDoubtCourseId, currentDoubtSubfolder);
+                    } else {
+                        await renderDoubtsCourseSelectionView();
+                    }
                 }
             }
-            if (e.target.closest('.doubt-timestamp')) {
-                const el = e.target.closest('.doubt-timestamp');
+            if (e.target.closest('.doubt-timestamp') || e.target.closest('#doubts-stage-jump-btn')) {
+                const el = e.target.closest('.doubt-timestamp') || e.target.closest('#doubts-stage-jump-btn');
                 const courseId = parseInt(el.dataset.c);
                 const lectureId = el.dataset.l;
                 const timestamp = parseFloat(el.dataset.t);
@@ -11738,6 +12017,12 @@ window.initCourseFlix = async function() {
                 if (d) {
                     d.tags = d.tags.filter(t => t !== tagToRemove);
                     await new Promise(r => getStore(DOUBTS_STORE, 'readwrite').put(d).onsuccess = r);
+                    const idx = currentDoubtsList.findIndex(item => String(item.id) === String(d.id));
+                    if (idx >= 0) {
+                        currentDoubtsList[idx] = d;
+                        renderDoubtsPlaylistSidebar();
+                        renderDoubtsStage(d);
+                    }
                     renderDoubtTags(d.tags);
                 }
             }
@@ -11751,6 +12036,12 @@ window.initCourseFlix = async function() {
                         if (!d.tags.includes(tag)) {
                             d.tags.push(tag);
                             await new Promise(r => getStore(DOUBTS_STORE, 'readwrite').put(d).onsuccess = r);
+                            const idx = currentDoubtsList.findIndex(item => String(item.id) === String(d.id));
+                            if (idx >= 0) {
+                                currentDoubtsList[idx] = d;
+                                renderDoubtsPlaylistSidebar();
+                                renderDoubtsStage(d);
+                            }
                             renderDoubtTags(d.tags);
                         }
                         input.value = '';
@@ -11763,6 +12054,12 @@ window.initCourseFlix = async function() {
                     if (d) {
                         d.comment = document.getElementById('doubt-comment-input').value;
                         await new Promise(r => getStore(DOUBTS_STORE, 'readwrite').put(d).onsuccess = r);
+                        const idx = currentDoubtsList.findIndex(item => String(item.id) === String(d.id));
+                        if (idx >= 0) {
+                            currentDoubtsList[idx] = d;
+                            renderDoubtsPlaylistSidebar();
+                            renderDoubtsStage(d);
+                        }
                         syncDoubtToProgressApp(d);
                         showToast('Changes Saved!');
                     }

@@ -245,7 +245,17 @@ export default function App() {
             {/* Doubt Full Overlay */}
             <div id="doubt-full-overlay" className="hidden">
               <div className="doubt-full-left">
+                <button type="button" id="doubt-prev-btn" className="doubt-nav-fab doubt-nav-prev" title="Previous Doubt (Left Arrow)">
+                  <i className="fas fa-chevron-left"></i>
+                </button>
                 <img id="doubt-full-img" src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" alt="Doubt Screenshot" />
+                <button type="button" id="doubt-next-btn" className="doubt-nav-fab doubt-nav-next" title="Next Doubt (Right Arrow)">
+                  <i className="fas fa-chevron-right"></i>
+                </button>
+                <div className="doubt-overlay-pill">
+                  <span id="doubt-overlay-counter">0 / 0</span>
+                  <span className="doubt-overlay-hint">Use &larr; &rarr; keys</span>
+                </div>
               </div>
               <div className="doubt-full-right">
                 <div className="doubt-right-header">
