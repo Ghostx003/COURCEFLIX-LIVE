@@ -80,9 +80,72 @@ const lectureFileMap = new Map();
 // Cache folderName -> diskPath
 const folderDiskMap = new Map();
 
+// Cached serialized lightweight /api/courses response (invalidated on catalog save)
+let cachedCoursesResponseJson = null;
+let cachedCoursesResponseVersion = 0;
+
+function invalidateCoursesApiCache() {
+    cachedCoursesResponseJson = null;
+    cachedCoursesResponseVersion = 0;
+}
+
+function detectImageMimeType(filePath) {
+    try {
+        const fd = fs.openSync(filePath, 'r');
+        const buf = Buffer.alloc(12);
+        const bytesRead = fs.readSync(fd, buf, 0, 12, 0);
+        fs.closeSync(fd);
+        if (bytesRead >= 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+            return 'image/jpeg';
+        }
+        if (bytesRead >= 8 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+            return 'image/png';
+        }
+        if (bytesRead >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') {
+            return 'image/webp';
+        }
+        if (bytesRead >= 6 && (buf.toString('ascii', 0, 6) === 'GIF87a' || buf.toString('ascii', 0, 6) === 'GIF89a')) {
+            return 'image/gif';
+        }
+    } catch (e) {}
+    return 'image/png';
+}
+
+function extractBase64Payload(dataUrl) {
+    if (typeof dataUrl !== 'string') return null;
+    const m = dataUrl.match(/^data:[^;,]+;base64,(.+)$/s);
+    return m ? m[1] : null;
+}
+
+function serveStaticThumbnail(req, res, filePath) {
+    if (!fs.existsSync(filePath)) {
+        res.statusCode = 404;
+        res.end('Thumbnail not found');
+        return;
+    }
+    try {
+        const stat = fs.statSync(filePath);
+        const etag = `"${stat.size}-${Math.floor(stat.mtimeMs)}"`;
+        res.setHeader('ETag', etag);
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        if (req.headers['if-none-match'] === etag) {
+            res.statusCode = 304;
+            res.end();
+            return;
+        }
+        res.setHeader('Content-Type', detectImageMimeType(filePath));
+        res.setHeader('Content-Length', stat.size);
+        fs.createReadStream(filePath).pipe(res);
+    } catch (e) {
+        res.statusCode = 500;
+        res.end('Error reading thumbnail');
+    }
+}
+
 function saveCatalogToDisk() {
     try {
         catalog.lastUpdated = Date.now();
+        invalidateCoursesApiCache();
         fs.writeFileSync(catalogFile, JSON.stringify(catalog, null, 2), 'utf8');
     } catch (err) {
         console.error('[TailscaleMediaServer] Failed to save catalog:', err.message);
@@ -438,66 +501,74 @@ export function tailscaleSyncPlugin() {
                     return;
                 }
 
-                // 2. GET /api/courses - List all courses in server catalog (strip inline base64 thumbnails so mobile/Tailscale loads fast)
+                // 2. GET /api/courses - List all courses in server catalog (strip inline base64 thumbnails so mobile/Tailscale & desktop load fast)
                 if (url.pathname === '/api/courses' && req.method === 'GET') {
-                    const lightweightCourses = (catalog.courses || []).map(c => {
-                        const clone = { ...c };
-                        if (clone.thumbnail && clone.thumbnail.startsWith('data:')) {
-                            if (!clone.thumbnailFilename) {
-                                try {
-                                    const m = clone.thumbnail.match(/^data:image\/\w+;base64,(.+)$/);
-                                    if (m) {
-                                        const fname = `thumb_${clone.id}.png`;
-                                        const dir = path.join(dataDir, 'thumbnails');
-                                        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-                                        fs.writeFileSync(path.join(dir, fname), Buffer.from(m[1], 'base64'));
-                                        clone.thumbnailFilename = fname;
-                                    }
-                                } catch (e) {}
-                            }
-                            if (clone.thumbnailFilename) {
-                                delete clone.thumbnail;
-                            }
-                        }
-                        if (clone.subCourseData && typeof clone.subCourseData === 'object') {
-                            const subClone = {};
-                            for (const [subKey, subVal] of Object.entries(clone.subCourseData)) {
-                                if (!subVal || typeof subVal !== 'object') {
-                                    subClone[subKey] = subVal;
-                                    continue;
+                    const currentVersion = catalog.lastUpdated || 1;
+                    if (!cachedCoursesResponseJson || cachedCoursesResponseVersion !== currentVersion) {
+                        const lightweightCourses = (catalog.courses || []).map(c => {
+                            const clone = { ...c };
+                            if (clone.thumbnail && clone.thumbnail.startsWith('data:')) {
+                                if (!clone.thumbnailFilename) {
+                                    try {
+                                        const b64 = extractBase64Payload(clone.thumbnail);
+                                        if (b64) {
+                                            const fname = `thumb_${clone.id}.png`;
+                                            const dir = path.join(dataDir, 'thumbnails');
+                                            if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+                                            fs.writeFileSync(path.join(dir, fname), Buffer.from(b64, 'base64'));
+                                            clone.thumbnailFilename = fname;
+                                            c.thumbnailFilename = fname;
+                                        }
+                                    } catch (e) {}
                                 }
-                                const sCopy = { ...subVal };
-                                if (sCopy.thumbnail && sCopy.thumbnail.startsWith('data:')) {
-                                    if (!sCopy.thumbnailFilename) {
-                                        try {
-                                            const m = sCopy.thumbnail.match(/^data:image\/\w+;base64,(.+)$/);
-                                            if (m) {
-                                                const safeKey = subKey.replace(/[^a-zA-Z0-9_-]/g, '_');
-                                                const fname = `sub_${clone.id}_${safeKey}.png`;
-                                                const dir = path.join(dataDir, 'sub_thumbnails');
-                                                if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-                                                fs.writeFileSync(path.join(dir, fname), Buffer.from(m[1], 'base64'));
-                                                sCopy.thumbnailFilename = fname;
-                                            }
-                                        } catch (e) {}
-                                    }
-                                    if (sCopy.thumbnailFilename) {
-                                        delete sCopy.thumbnail;
-                                    }
+                                if (clone.thumbnailFilename) {
+                                    delete clone.thumbnail;
                                 }
-                                subClone[subKey] = sCopy;
                             }
-                            clone.subCourseData = subClone;
-                        }
-                        return clone;
-                    });
+                            if (clone.subCourseData && typeof clone.subCourseData === 'object') {
+                                const subClone = {};
+                                for (const [subKey, subVal] of Object.entries(clone.subCourseData)) {
+                                    if (!subVal || typeof subVal !== 'object') {
+                                        subClone[subKey] = subVal;
+                                        continue;
+                                    }
+                                    const sCopy = { ...subVal };
+                                    if (sCopy.thumbnail && sCopy.thumbnail.startsWith('data:')) {
+                                        if (!sCopy.thumbnailFilename) {
+                                            try {
+                                                const b64 = extractBase64Payload(sCopy.thumbnail);
+                                                if (b64) {
+                                                    const safeKey = subKey.replace(/[^a-zA-Z0-9_-]/g, '_');
+                                                    const fname = `sub_${clone.id}_${safeKey}.png`;
+                                                    const dir = path.join(dataDir, 'sub_thumbnails');
+                                                    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+                                                    fs.writeFileSync(path.join(dir, fname), Buffer.from(b64, 'base64'));
+                                                    sCopy.thumbnailFilename = fname;
+                                                    subVal.thumbnailFilename = fname;
+                                                }
+                                            } catch (e) {}
+                                        }
+                                        if (sCopy.thumbnailFilename) {
+                                            delete sCopy.thumbnail;
+                                        }
+                                    }
+                                    subClone[subKey] = sCopy;
+                                }
+                                clone.subCourseData = subClone;
+                            }
+                            return clone;
+                        });
+                        cachedCoursesResponseJson = JSON.stringify({
+                            success: true,
+                            count: lightweightCourses.length,
+                            courses: lightweightCourses,
+                            deletedCourseIds: catalog.deletedCourseIds || []
+                        });
+                        cachedCoursesResponseVersion = currentVersion;
+                    }
                     res.setHeader('Content-Type', 'application/json');
-                    res.end(JSON.stringify({
-                        success: true,
-                        count: lightweightCourses.length,
-                        courses: lightweightCourses,
-                        deletedCourseIds: catalog.deletedCourseIds || []
-                    }));
+                    res.setHeader('Cache-Control', 'no-cache');
+                    res.end(cachedCoursesResponseJson);
                     return;
                 }
 
@@ -916,33 +987,19 @@ export function tailscaleSyncPlugin() {
                     }
                 }
 
-                // Static thumbnail streaming
+                // Static thumbnail streaming with MIME detection & ETag caching
                 if (url.pathname.startsWith('/api/thumbnails/')) {
                     const filename = path.basename(url.pathname);
                     const filePath = path.join(dataDir, 'thumbnails', filename);
-                    if (fs.existsSync(filePath)) {
-                        res.setHeader('Content-Type', 'image/png');
-                        res.setHeader('Cache-Control', 'public, max-age=86400');
-                        fs.createReadStream(filePath).pipe(res);
-                        return;
-                    }
-                    res.statusCode = 404;
-                    res.end('Thumbnail not found');
+                    serveStaticThumbnail(req, res, filePath);
                     return;
                 }
 
-                // Static sub-thumbnail streaming
+                // Static sub-thumbnail streaming with MIME detection & ETag caching
                 if (url.pathname.startsWith('/api/sub_thumbnails/')) {
                     const filename = path.basename(url.pathname);
                     const filePath = path.join(dataDir, 'sub_thumbnails', filename);
-                    if (fs.existsSync(filePath)) {
-                        res.setHeader('Content-Type', 'image/png');
-                        res.setHeader('Cache-Control', 'public, max-age=86400');
-                        fs.createReadStream(filePath).pipe(res);
-                        return;
-                    }
-                    res.statusCode = 404;
-                    res.end('Sub-thumbnail not found');
+                    serveStaticThumbnail(req, res, filePath);
                     return;
                 }
 

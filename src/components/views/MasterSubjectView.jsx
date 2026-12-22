@@ -93,11 +93,13 @@ export default function MasterSubjectView() {
         };
     }, []);
 
+    const isViewActive = currentView === 'master-subject-view';
+
     useEffect(() => {
-        if (!mmSummary.deadlineIso || !mmSummary.showCountdown) return;
+        if (!isViewActive || !mmSummary.deadlineIso || !mmSummary.showCountdown) return;
         const t = setInterval(() => setMmNowMs(Date.now()), 1000);
         return () => clearInterval(t);
-    }, [mmSummary.deadlineIso, mmSummary.showCountdown]);
+    }, [isViewActive, mmSummary.deadlineIso, mmSummary.showCountdown]);
 
     useEffect(() => {
         if (currentView === 'master-subject-view' && params?.openPlaylists) {
@@ -105,8 +107,6 @@ export default function MasterSubjectView() {
             setIsAllPlaylistsOpen(true);
         }
     }, [currentView, params]);
-
-    const isViewActive = currentView === 'master-subject-view';
 
     const isMindMatrixOpen = activeSubTab === 'mind-matrix';
 

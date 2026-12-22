@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import {
     getCourses as serviceGetCourses,
     getCourse as serviceGetCourse,
@@ -15,65 +15,180 @@ import {
     updateCourseTitle as serviceUpdateCourseTitle,
     updateCourseFaculty as serviceUpdateCourseFaculty
 } from '../services/courseService.js';
-import { calculateCourseProgress, loadAllProgress, invalidateCourseProgressCache } from '../services/progressService.js';
+import { calculateCourseProgress, loadAllProgress, invalidateCourseProgressCache, isProgressLoaded } from '../services/progressService.js';
+import { loadDashboardSnapshot, saveDashboardSnapshot } from '../utils/dashboardCache.js';
 
 const CourseContext = createContext(null);
 
 export function CourseProvider({ children }) {
+    // Frame-0 instant hydration: show lightweight cached course shells immediately on F5
     const [courses, setCourses] = useState(() => {
-        if (typeof window !== 'undefined' && Array.isArray(window.courses)) {
+        if (typeof window !== 'undefined' && Array.isArray(window.courses) && window.courses.length > 0) {
             return window.courses;
         }
-        return [];
+        return loadDashboardSnapshot();
     });
-    const [loading, setLoading] = useState(true);
+    const [coursesHydrated, setCoursesHydrated] = useState(() => {
+        if (typeof window !== 'undefined' && Array.isArray(window.courses) && window.courses.length > 0) {
+            return window.courses.some(c => !c.isSnapshotShell);
+        }
+        return false;
+    });
+    const [durationsReady, setDurationsReady] = useState(() => isProgressLoaded());
+    const [loading, setLoading] = useState(() => {
+        const snap = loadDashboardSnapshot();
+        return snap.length === 0;
+    });
     const [error, setError] = useState(null);
 
+    const hydratePromiseRef = useRef(null);
+    const rafUpdateRef = useRef(null);
+
+    // Keep lightweight snapshot fresh whenever real hydrated courses change
+    useEffect(() => {
+        if (coursesHydrated && Array.isArray(courses) && courses.length > 0) {
+            saveDashboardSnapshot(courses);
+        }
+    }, [courses, coursesHydrated]);
+
+    const flushCoursesFromWindow = useCallback((recalcProgress = false) => {
+        if (rafUpdateRef.current) return;
+        rafUpdateRef.current = requestAnimationFrame(() => {
+            rafUpdateRef.current = null;
+            if (!Array.isArray(window.courses)) return;
+            if (recalcProgress) {
+                window.courses.forEach(c => {
+                    if (c && !c.isSnapshotShell) {
+                        calculateCourseProgress(c, false);
+                    }
+                });
+            }
+            setCourses(window.courses.slice());
+            if (window.courses.length === 0 || window.courses.some(c => !c.isSnapshotShell)) {
+                setCoursesHydrated(true);
+            }
+        });
+    }, []);
+
+    // Phase 1: Pull courses from IndexedDB IMMEDIATELY (never blocked by progress/durations!)
+    // Phase 2: Load progress & recompute durations right after courses are rendered & enterable.
     const reloadCourses = useCallback(async () => {
+        if (hydratePromiseRef.current) {
+            return hydratePromiseRef.current;
+        }
+        const task = (async () => {
+            try {
+                // Start progress fetch in parallel, DO NOT await it before rendering courses!
+                const progressPromise = loadAllProgress().catch(err => {
+                    console.warn('[CourseProvider] Progress load failed:', err);
+                    return null;
+                });
+
+                const fetched = await serviceGetCourses();
+                const fullList = Array.isArray(fetched) ? fetched : [];
+
+                // If progress already finished, compute stats using cache; otherwise paint courses first!
+                const progDone = isProgressLoaded();
+                if (progDone) {
+                    fullList.forEach(c => calculateCourseProgress(c, false));
+                }
+
+                setCourses(fullList.slice());
+                setCoursesHydrated(true);
+                setLoading(false);
+                setError(null);
+                if (progDone) {
+                    setDurationsReady(true);
+                }
+
+                // Defer duration/progress hydration to happen cleanly after courses are painted
+                progressPromise.then(() => {
+                    invalidateCourseProgressCache();
+                    fullList.forEach(c => {
+                        if (c && !c.isSnapshotShell) {
+                            calculateCourseProgress(c, true);
+                        }
+                    });
+                    if (typeof window !== 'undefined') {
+                        window.courses = fullList;
+                    }
+                    setDurationsReady(true);
+                    setCourses(fullList.slice());
+                    saveDashboardSnapshot(fullList);
+                });
+
+                return fullList;
+            } catch (err) {
+                console.error('[CourseProvider] Error loading courses:', err);
+                setError(err);
+                setLoading(false);
+                return [];
+            } finally {
+                hydratePromiseRef.current = null;
+            }
+        })();
+
+        hydratePromiseRef.current = task;
+        return task;
+    }, []);
+
+    // Allows entering a course immediately even if clicked before full IndexedDB hydration completes
+    const ensureCourseLoaded = useCallback(async (courseId) => {
+        if (typeof window !== 'undefined' && Array.isArray(window.courses)) {
+            const existing = window.courses.find(c => String(c.id) === String(courseId));
+            if (existing && !existing.isSnapshotShell) {
+                return existing;
+            }
+        }
         try {
-            setLoading(true);
-            await loadAllProgress();
-            const fetched = await serviceGetCourses();
-            (fetched || []).forEach(c => calculateCourseProgress(c, true));
-            setCourses(fetched ? fetched.map(c => ({ ...c })) : []);
-            setError(null);
-            return fetched;
+            const fullCourse = await serviceGetCourse(courseId);
+            if (fullCourse && typeof window !== 'undefined') {
+                if (!Array.isArray(window.courses)) window.courses = [];
+                const idx = window.courses.findIndex(c => String(c.id) === String(courseId));
+                if (idx !== -1) {
+                    window.courses[idx] = fullCourse;
+                } else {
+                    window.courses.push(fullCourse);
+                }
+            }
+            return fullCourse || null;
         } catch (err) {
-            console.error('[CourseProvider] Error loading courses:', err);
-            setError(err);
-            return [];
-        } finally {
-            setLoading(false);
+            console.warn('[CourseProvider] ensureCourseLoaded failed:', err);
+            return null;
         }
     }, []);
 
     useEffect(() => {
-        // Only hit IndexedDB once on mount. After that, rely on events.
+        // Only hit IndexedDB once on mount. After that, rely on coalesced events.
         reloadCourses();
 
         const handleCoursesLoaded = (e) => {
-            // legacy.js already fetched from IDB — use the data it already has
-            if (e && e.detail && Array.isArray(e.detail)) {
-                e.detail.forEach(c => calculateCourseProgress(c, true));
-                setCourses(e.detail.map(c => ({ ...c })));
+            const incoming = Array.isArray(e?.detail)
+                ? e.detail
+                : (Array.isArray(e?.detail?.courses) ? e.detail.courses : null);
+            if (incoming) {
+                if (typeof window !== 'undefined') {
+                    window.courses = incoming;
+                }
+                if (isProgressLoaded()) {
+                    incoming.forEach(c => {
+                        if (c && !c.isSnapshotShell) calculateCourseProgress(c, false);
+                    });
+                    setDurationsReady(true);
+                }
+                setCourses(incoming.slice());
+                setCoursesHydrated(true);
                 setLoading(false);
             }
-            // else: ignore — our own reloadCourses() on mount will handle it
         };
 
         const handleDataUpdated = () => {
-            // If courses exist, recompute stats and update state
-            if (Array.isArray(window.courses)) {
-                window.courses.forEach(c => calculateCourseProgress(c, true));
-                setCourses(window.courses.map(c => ({ ...c })));
-            }
+            flushCoursesFromWindow(false);
         };
 
         const handleProgressUpdated = () => {
-            if (Array.isArray(window.courses)) {
-                window.courses.forEach(c => calculateCourseProgress(c, true));
-                setCourses(window.courses.map(c => ({ ...c })));
-            }
+            setDurationsReady(true);
+            flushCoursesFromWindow(true);
         };
 
         window.addEventListener('courseflix:courses-loaded', handleCoursesLoaded);
@@ -81,11 +196,12 @@ export function CourseProvider({ children }) {
         window.addEventListener('courseflix:progress-updated', handleProgressUpdated);
 
         return () => {
+            if (rafUpdateRef.current) cancelAnimationFrame(rafUpdateRef.current);
             window.removeEventListener('courseflix:courses-loaded', handleCoursesLoaded);
             window.removeEventListener('courseflix:data-updated', handleDataUpdated);
             window.removeEventListener('courseflix:progress-updated', handleProgressUpdated);
         };
-    }, [reloadCourses]);
+    }, [reloadCourses, flushCoursesFromWindow]);
 
     const updateCourse = useCallback(async (courseId, updates) => {
         try {
@@ -282,9 +398,12 @@ export function CourseProvider({ children }) {
 
     const value = {
         courses,
+        coursesHydrated,
+        durationsReady,
         loading,
         error,
         reloadCourses,
+        ensureCourseLoaded,
         updateCourse,
         deleteCourse,
         deleteSubfolder,

@@ -17,9 +17,12 @@ const SORT_OPTIONS = [
 export default function DashboardViewElView() {
     const {
         courses,
+        coursesHydrated = true,
+        durationsReady = true,
         loading,
         error,
         reloadCourses,
+        ensureCourseLoaded,
         deleteCourse,
         reorderCourses,
         setCourseRating,
@@ -115,10 +118,22 @@ export default function DashboardViewElView() {
         return opt ? opt.label : 'Custom (Drag & Drop)';
     }, [sortPref, completionGroups]);
 
-    // Action handlers for Course Cards
-    const handleEnterCourse = useCallback((courseId) => {
-        const course = courses.find(c => String(c.id) === String(courseId));
+    // Action handlers for Course Cards (works immediately even on frame-0 snapshot shells!)
+    const handleEnterCourse = useCallback(async (courseId) => {
+        let course = courses.find(c => String(c.id) === String(courseId));
         if (!course) return;
+
+        // If user clicked Enter Course before full IndexedDB hydration completed, hydrate this single course first
+        if (course.isSnapshotShell && typeof ensureCourseLoaded === 'function') {
+            const hydrated = await ensureCourseLoaded(courseId);
+            if (hydrated) {
+                course = hydrated;
+            }
+        } else if (course.isSnapshotShell && typeof reloadCourses === 'function') {
+            const all = await reloadCourses();
+            const found = (all || []).find(c => String(c.id) === String(courseId));
+            if (found) course = found;
+        }
 
         const viewEl = document.getElementById('subcourse-view');
         if (viewEl) {
@@ -135,7 +150,7 @@ export default function DashboardViewElView() {
                 window.playLectureFromAnywhere(course.id, null);
             }
         }
-    }, [courses]);
+    }, [courses, ensureCourseLoaded, reloadCourses]);
 
     const handleEditCourse = useCallback((courseId) => {
         window.dispatchEvent(new CustomEvent('open-youtube-course-editor', {
@@ -393,6 +408,9 @@ export default function DashboardViewElView() {
             {/* React CourseGrid rendering */}
             <CourseGrid
                 courses={courses}
+                coursesHydrated={coursesHydrated}
+                durationsReady={durationsReady}
+                loading={loading}
                 hideIgnored={hideIgnored}
                 sortPref={sortPref}
                 searchQuery={searchQuery}

@@ -1315,7 +1315,7 @@ window.initCourseFlix = async function() {
             courseList.forEach(course => {
                 if (!course || course.isIgnored === true || course.isIgnored === 'true') return;
                 
-                const prog = calculateCourseProgress(course, true);
+                const prog = calculateCourseProgress(course, false);
                 const cTotalSec = (prog.activeTotalDuration !== undefined) ? prog.activeTotalDuration : (prog.totalDuration || 0);
                 const cSecondsLeft = (prog.activeRemainingDuration !== undefined) ? prog.activeRemainingDuration : (prog.remainingDuration || 0);
                 const cCompletedSec = Math.max(0, cTotalSec - cSecondsLeft);
@@ -1664,8 +1664,11 @@ window.initCourseFlix = async function() {
 
             courses = storedCourses || [];
             window.courses = courses;
-            invalidateCourseProgressCache();
-            window.dispatchEvent(new CustomEvent('courseflix:courses-loaded', { detail: courses }));
+            if (!usedCourseService || window.__courseflixInitialLegacyLoadDone) {
+                invalidateCourseProgressCache();
+                window.dispatchEvent(new CustomEvent('courseflix:courses-loaded', { detail: courses }));
+            }
+            window.__courseflixInitialLegacyLoadDone = true;
             const activeView = document.querySelector('.view.active');
             if (!activeView || activeView.id === 'dashboard-view-el' || activeView.id === 'dashboard-view') {
                 renderCourseGrid();
@@ -6518,8 +6521,13 @@ window.initCourseFlix = async function() {
                         course.subCourseData = course.subCourseData || {};
                         course.subCourseData[subfolder] = course.subCourseData[subfolder] || {};
                         course.subCourseData[subfolder].thumbnail = event.target.result;
+                        course.subCourseData[subfolder]._hasFreshLocalThumbnail = true;
+                        delete course.subCourseData[subfolder].thumbnailFilename;
                     } else {
-                        course.thumbnail = event.target.result; 
+                        course.thumbnail = event.target.result;
+                        course._hasFreshLocalThumbnail = true;
+                        course.thumbnailVersion = Date.now();
+                        delete course.thumbnailFilename;
                     }
                     await new Promise(r => getStore(STORE_NAME, 'readwrite').put(course).onsuccess = r);
                     window.dispatchEvent(new CustomEvent('courseflix:data-updated'));

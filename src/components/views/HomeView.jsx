@@ -17,6 +17,14 @@ const RING_RADIUS = 64;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
 export default function HomeView() {
+  const { currentView } = useRouter();
+  if (currentView !== 'home-view') {
+    return <div id="home-view" className="view hf-home-root" />;
+  }
+  return <HomeViewActive />;
+}
+
+function HomeViewActive() {
   const { currentView, navigate } = useRouter();
   const { courses, loading: coursesLoading } = useCourses();
   const {

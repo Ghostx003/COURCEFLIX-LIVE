@@ -1,9 +1,12 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useState, useEffect, useCallback } from 'react';
 import CourseCard from './CourseCard.jsx';
 import { calculateCourseProgress } from '../../services/progressService.js';
 
 export default function CourseGrid({
     courses = [],
+    coursesHydrated = true,
+    durationsReady = true,
+    loading = false,
     hideIgnored = false,
     sortPref = 'custom',
     searchQuery = '',
@@ -22,15 +25,35 @@ export default function CourseGrid({
     onReorderCourses
 }) {
     const [draggedCourseId, setDraggedCourseId] = useState(null);
+    // Defer thumbnail loading until right after courses are painted & enterable on frame 0
+    const [enableThumbnails, setEnableThumbnails] = useState(false);
+    const hasCourses = courses.length > 0;
 
-    // Pre-calculate progress map once using fresh stats so subcourse ignore changes always reflect immediately
+    useEffect(() => {
+        if (!hasCourses) return;
+        let raf1 = 0;
+        let raf2 = 0;
+        let timer = 0;
+        raf1 = requestAnimationFrame(() => {
+            raf2 = requestAnimationFrame(() => {
+                timer = setTimeout(() => setEnableThumbnails(true), 20);
+            });
+        });
+        return () => {
+            if (raf1) cancelAnimationFrame(raf1);
+            if (raf2) cancelAnimationFrame(raf2);
+            if (timer) clearTimeout(timer);
+        };
+    }, [hasCourses]);
+
+    // Pre-calculate progress map once using cache (progressService invalidates when data changes)
     const progressMap = useMemo(() => {
         const map = new Map();
         courses.forEach(c => {
-            map.set(c.id, calculateCourseProgress(c, true));
+            map.set(c.id, calculateCourseProgress(c, false));
         });
         return map;
-    }, [courses]);
+    }, [courses, durationsReady]);
 
     // Filter and sort courses
     const visibleCourses = useMemo(() => {
@@ -90,24 +113,24 @@ export default function CourseGrid({
     }, [courses, hideIgnored, sortPref, searchQuery, progressMap]);
 
     // Drag and Drop handlers for custom reordering
-    const handleDragStart = (e, courseId) => {
+    const handleDragStart = useCallback((e, courseId) => {
         setDraggedCourseId(courseId);
         e.dataTransfer.setData('text/plain', String(courseId));
         e.currentTarget.style.opacity = '0.5';
         e.currentTarget.classList.add('dragging');
-    };
+    }, []);
 
-    const handleDragEnd = (e) => {
+    const handleDragEnd = useCallback((e) => {
         setDraggedCourseId(null);
         e.currentTarget.style.opacity = '1';
         e.currentTarget.classList.remove('dragging');
-    };
+    }, []);
 
-    const handleDragOver = (e) => {
+    const handleDragOver = useCallback((e) => {
         e.preventDefault();
-    };
+    }, []);
 
-    const handleDrop = (e, targetCourseId) => {
+    const handleDrop = useCallback((e, targetCourseId) => {
         e.preventDefault();
         if (!draggedCourseId || String(draggedCourseId) === String(targetCourseId)) return;
 
@@ -124,9 +147,16 @@ export default function CourseGrid({
         if (onReorderCourses) {
             onReorderCourses(newOrder);
         }
-    };
+    }, [draggedCourseId, visibleCourses, onReorderCourses]);
 
     if (courses.length === 0) {
+        if (loading && !coursesHydrated) {
+            return (
+                <main id="course-grid" className="grid-container">
+                    <p id="no-content-message">Loading courses...</p>
+                </main>
+            );
+        }
         return (
             <main id="course-grid" className="grid-container">
                 <p id="no-content-message">No courses added. Click &apos;Add Course&apos; to begin.</p>
@@ -148,8 +178,10 @@ export default function CourseGrid({
                 <CourseCard
                     key={course.id}
                     course={course}
-                    progressMap={progressMap}
+                    progress={progressMap.get(course.id)}
                     sortPref={sortPref}
+                    enableThumbnails={enableThumbnails}
+                    durationsReady={durationsReady}
                     onEnterCourse={onEnterCourse}
                     onEditCourse={onEditCourse}
                     onRefreshCourse={onRefreshCourse}

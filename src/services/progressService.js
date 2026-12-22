@@ -216,6 +216,27 @@ export function calculateCourseProgress(course, forceRecalculate = false, target
         return { completed: 0, total: 0, percentage: 0, remainingDuration: 0, totalDuration: 0 };
     }
 
+    // Fast-path for frame-0 lightweight snapshot shells (no lectures array loaded yet)
+    if (course.isSnapshotShell && (!Array.isArray(course.lectures) || course.lectures.length === 0)) {
+        if (course.stats && typeof course.stats === 'object') {
+            return course.stats;
+        }
+        const totalDur = course.totalDuration || 0;
+        const isCourseIgnored = course.isIgnored === true || course.isIgnored === 'true';
+        return {
+            completed: 0,
+            total: course.videoCount || 0,
+            percentage: 0,
+            remainingDuration: totalDur,
+            totalDuration: totalDur,
+            activeCompleted: 0,
+            activeTotal: isCourseIgnored ? 0 : (course.videoCount || 0),
+            activePercentage: 0,
+            activeRemainingDuration: isCourseIgnored ? 0 : totalDur,
+            activeTotalDuration: isCourseIgnored ? 0 : totalDur
+        };
+    }
+
     const cId = String(course.id);
 
     // Fast-path: return cached subfolder stats if valid

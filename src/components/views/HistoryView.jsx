@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef, memo } from 'react';
+import { useRouter } from '../../hooks/useRouter.js';
 
 const HistoryView = memo(function HistoryView() {
+  const { currentView } = useRouter();
   const [activeTab, setActiveTab] = useState('list'); // 'list' | 'calendar'
   const [currentDateStr, setCurrentDateStr] = useState('');
   const [isUnlocked, setIsUnlocked] = useState(false);
@@ -90,6 +92,7 @@ const HistoryView = memo(function HistoryView() {
   }, []);
 
   useEffect(() => {
+    if (currentView !== 'history-view') return;
     if (activeTab === 'calendar') {
       const today = dateToStr(new Date());
       if (!dateStrRef.current) {
@@ -111,7 +114,7 @@ const HistoryView = memo(function HistoryView() {
         }
       }, 50);
     }
-  }, [activeTab]);
+  }, [activeTab, currentView]);
 
   const future = currentDateStr ? isFuture(currentDateStr) : false;
 

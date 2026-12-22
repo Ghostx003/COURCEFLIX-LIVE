@@ -15,6 +15,7 @@ import { scanDirectoryTree, naturalSort } from './fileSystemService.js';
 import { calculateCourseProgress, invalidateCourseProgressCache } from './progressService.js';
 import { buildYouTubeChapters } from '../utils/youtubeUtils.js';
 import { showToast } from './utils.js';
+import { saveDashboardSnapshot, stripRedundantBase64InMemory } from '../utils/dashboardCache.js';
 
 
 /**
@@ -25,6 +26,7 @@ import { showToast } from './utils.js';
 export function normalizeCourse(course) {
     if (!course) return course;
     course.isLinked = !!(course.handle || course.isCustomCourse || course.diskPath || course.isServerBacked || true);
+    stripRedundantBase64InMemory(course);
     return course;
 }
 
@@ -91,12 +93,18 @@ async function syncCoursesWithServer(courses) {
                         invalidateCourseProgressCache(existing.id);
                         updated = true;
                     }
-                    if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
+                    if (srvCourse.thumbnailFilename) {
+                        if (existing.thumbnailFilename !== srvCourse.thumbnailFilename) {
+                            existing.thumbnailFilename = srvCourse.thumbnailFilename;
+                            updated = true;
+                        }
+                        if (existing.thumbnail && typeof existing.thumbnail === 'string' && existing.thumbnail.startsWith('data:') && !existing._hasFreshLocalThumbnail) {
+                            delete existing.thumbnail;
+                            updated = true;
+                        }
+                    } else if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {
                         existing.thumbnail = srvCourse.thumbnail;
                         updated = true;
-                    }
-                    if (srvCourse.thumbnailFilename) {
-                        existing.thumbnailFilename = srvCourse.thumbnailFilename;
                     }
                     if (srvCourse.rating !== undefined && existing.rating !== srvCourse.rating) {
                         existing.rating = srvCourse.rating;
@@ -187,7 +195,8 @@ export async function getCourses() {
                 syncCoursesWithServer(courses).then(changed => {
                     if (changed && typeof window !== 'undefined') {
                         window.courses = courses.map(normalizeCourse);
-                        window.dispatchEvent(new CustomEvent('courseflix:courses-loaded', { detail: { courses: window.courses } }));
+                        saveDashboardSnapshot(window.courses);
+                        window.dispatchEvent(new CustomEvent('courseflix:courses-loaded', { detail: window.courses }));
                     }
                 }).catch(() => {});
             }
@@ -198,6 +207,9 @@ export async function getCourses() {
             if (typeof window !== 'undefined') {
                 window.courses = normalized;
             }
+
+            // Persist lightweight metadata snapshot for instant frame-0 F5 rendering
+            saveDashboardSnapshot(normalized);
 
             return normalized;
         } finally {
@@ -579,8 +591,13 @@ export async function updateCourseThumbnail(courseId, thumbnailDataUrl, subfolde
         course.subCourseData = course.subCourseData || {};
         course.subCourseData[subfolder] = course.subCourseData[subfolder] || {};
         course.subCourseData[subfolder].thumbnail = thumbnailDataUrl;
+        course.subCourseData[subfolder]._hasFreshLocalThumbnail = true;
+        delete course.subCourseData[subfolder].thumbnailFilename;
     } else {
         course.thumbnail = thumbnailDataUrl;
+        course._hasFreshLocalThumbnail = true;
+        course.thumbnailVersion = Date.now();
+        delete course.thumbnailFilename;
     }
 
     await saveCourse(course);
@@ -600,9 +617,14 @@ export async function removeCourseThumbnail(courseId, subfolder = null) {
     if (subfolder) {
         if (course.subCourseData && course.subCourseData[subfolder]) {
             delete course.subCourseData[subfolder].thumbnail;
+            delete course.subCourseData[subfolder].thumbnailFilename;
+            delete course.subCourseData[subfolder]._hasFreshLocalThumbnail;
         }
     } else {
         delete course.thumbnail;
+        delete course.thumbnailFilename;
+        delete course._hasFreshLocalThumbnail;
+        course.thumbnailVersion = Date.now();
     }
 
     await saveCourse(course);

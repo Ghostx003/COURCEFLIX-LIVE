@@ -1,12 +1,16 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, memo } from 'react';
 import { formatDuration } from '../../services/utils.js';
 import { calculateCourseProgress } from '../../services/progressService.js';
 import { getYouTubeCourseThumbnail } from '../../utils/youtubeUtils.js';
+import { resolveCourseThumbUrl } from '../../utils/dashboardCache.js';
 
-export default function CourseCard({
+function CourseCard({
     course,
+    progress,
     progressMap,
     sortPref = 'custom',
+    enableThumbnails = false,
+    durationsReady = true,
     onEnterCourse,
     onEditCourse,
     onRefreshCourse,
@@ -28,18 +32,43 @@ export default function CourseCard({
     const [titleInput, setTitleInput] = useState(course.title || '');
     const [isEditingFaculty, setIsEditingFaculty] = useState(false);
     const [facultyInput, setFacultyInput] = useState(course.facultyName || '');
+    const [isInView, setIsInView] = useState(false);
+    const [thumbLoaded, setThumbLoaded] = useState(false);
+    const [thumbFailed, setThumbFailed] = useState(false);
 
+    const cardRef = useRef(null);
     const titleInputRef = useRef(null);
     const facultyInputRef = useRef(null);
 
-    // Calculate or retrieve progress stats for this course
-    const progress = (progressMap && progressMap.get(course.id)) || calculateCourseProgress(course, true);
+    // Retrieve pre-calculated progress stats (avoid forcing recalculation inside every card)
+    const resolvedProgress = progress || (progressMap && progressMap.get(course.id)) || calculateCourseProgress(course, false);
     const displayTotalDuration = course.isIgnored
-        ? (progress.totalDuration || 0)
-        : (progress.activeTotalDuration !== undefined ? progress.activeTotalDuration : (progress.totalDuration || 0));
+        ? (resolvedProgress.totalDuration || 0)
+        : (resolvedProgress.activeTotalDuration !== undefined ? resolvedProgress.activeTotalDuration : (resolvedProgress.totalDuration || 0));
     const displayRemainingDuration = course.isIgnored
-        ? (progress.remainingDuration || 0)
-        : (progress.activeRemainingDuration !== undefined ? progress.activeRemainingDuration : (progress.remainingDuration || 0));
+        ? (resolvedProgress.remainingDuration || 0)
+        : (resolvedProgress.activeRemainingDuration !== undefined ? resolvedProgress.activeRemainingDuration : (resolvedProgress.remainingDuration || 0));
+
+    // Only mount thumbnails when card enters (or is near) the viewport to keep RAM low
+    useEffect(() => {
+        if (!enableThumbnails) return;
+        const el = cardRef.current;
+        if (!el || typeof IntersectionObserver === 'undefined') {
+            setIsInView(true);
+            return;
+        }
+        const observer = new IntersectionObserver(
+            (entries) => {
+                if (entries.some(entry => entry.isIntersecting)) {
+                    setIsInView(true);
+                    observer.disconnect();
+                }
+            },
+            { rootMargin: '220px 0px' }
+        );
+        observer.observe(el);
+        return () => observer.disconnect();
+    }, [enableThumbnails]);
 
     useEffect(() => {
         setTitleInput(course.title || '');
@@ -86,11 +115,19 @@ export default function CourseCard({
     const isDraggable = sortPref === 'custom';
     const isYouTube = !!(course.isYouTubeCourse || course.courseType === 'youtube');
     const thumbUrl = isYouTube
-        ? getYouTubeCourseThumbnail(course)
-        : (course.thumbnail || (course.thumbnailFilename ? `/api/thumbnails/${course.thumbnailFilename}` : null));
+        ? (resolveCourseThumbUrl(course) || getYouTubeCourseThumbnail(course))
+        : resolveCourseThumbUrl(course);
+
+    useEffect(() => {
+        setThumbFailed(false);
+        setThumbLoaded(false);
+    }, [thumbUrl]);
+
+    const shouldRenderImg = !!(enableThumbnails && isInView && thumbUrl && !thumbFailed);
 
     return (
         <div
+            ref={cardRef}
             className="course-card"
             data-id={course.id}
             draggable={isDraggable}
@@ -100,14 +137,26 @@ export default function CourseCard({
             onDrop={onDrop ? (e) => onDrop(e, course.id) : undefined}
         >
             <div
-                className={`thumbnail-placeholder ${thumbUrl ? 'has-thumbnail' : ''}`}
+                className={`thumbnail-placeholder ${shouldRenderImg && thumbLoaded ? 'has-thumbnail' : ''}`}
                 data-id={course.id}
-                style={thumbUrl ? { backgroundImage: `url('${thumbUrl}')` } : {}}
                 onClick={(e) => {
                     if (e.target.closest('button')) return;
                     if (onUploadThumbnail) onUploadThumbnail(course.id);
                 }}
             >
+                {shouldRenderImg && (
+                    <img
+                        src={thumbUrl}
+                        alt=""
+                        className={`course-card-thumb-img ${thumbLoaded ? 'is-loaded' : ''}`}
+                        loading="lazy"
+                        decoding="async"
+                        fetchPriority="low"
+                        draggable={false}
+                        onLoad={() => setThumbLoaded(true)}
+                        onError={() => setThumbFailed(true)}
+                    />
+                )}
                 <i className={isYouTube ? 'fab fa-youtube' : 'fas fa-photo-video'}></i>
                 {isYouTube && (
                     <span
@@ -299,13 +348,15 @@ export default function CourseCard({
                         </div>
                     </div>
 
-                    <p className="course-meta">{progress.total || course.videoCount || 0} videos</p>
+                    <p className="course-meta">{resolvedProgress.total || course.videoCount || 0} videos</p>
 
                     <div className="course-duration-wrapper">
-                        {progress.totalDuration ? (
+                        {resolvedProgress.totalDuration ? (
                             <div className="course-duration">
                                 {formatDuration(displayTotalDuration)} total • {formatDuration(displayRemainingDuration)} left
                             </div>
+                        ) : !durationsReady ? (
+                            <div className="course-duration-skeleton" aria-hidden="true"></div>
                         ) : (
                             <div></div>
                         )}
@@ -332,10 +383,10 @@ export default function CourseCard({
 
                 <div className="course-progress-container">
                     <div className="course-progress-bar">
-                        <div className="course-progress-fill" style={{ width: `${progress.percentage || 0}%` }}></div>
+                        <div className="course-progress-fill" style={{ width: `${resolvedProgress.percentage || 0}%` }}></div>
                     </div>
                     <div className="course-progress-text">
-                        {progress.completed || 0} / {progress.total || course.videoCount || 0} lectures completed
+                        {resolvedProgress.completed || 0} / {resolvedProgress.total || course.videoCount || 0} lectures completed
                     </div>
                 </div>
 
@@ -351,3 +402,5 @@ export default function CourseCard({
         </div>
     );
 }
+
+export default memo(CourseCard);
