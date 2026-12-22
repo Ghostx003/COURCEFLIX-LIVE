@@ -3112,6 +3112,119 @@ window.initCourseFlix = async function() {
             await renderPlayer(courseId, lectureId, originView, null, subfolder);
         }
 
+        function findFirstUncompletedLectureLi(container) {
+            if (!container) return null;
+            const chapters = Array.from(container.querySelectorAll('.chapter'));
+            if (chapters.length > 0) {
+                for (const chDiv of chapters) {
+                    const lazyLectures = chDiv._lazyChapter?.lectures;
+                    if (Array.isArray(lazyLectures) && lazyLectures.length > 0) {
+                        const targetLect = lazyLectures.find(lect => {
+                            if (!lect || lect.id === undefined) return false;
+                            const actualCourseId = lect.overrideCourseId || currentCourse?.id;
+                            const prog = actualCourseId ? getLectureProgress(actualCourseId, lect.id) : null;
+                            return !(prog && prog.completed);
+                        });
+                        if (targetLect) {
+                            ensureChapterLecturesRendered(chDiv);
+                            const matchedLi = chDiv.querySelector(`li[data-lecture-id="${targetLect.id}"]`);
+                            if (matchedLi) {
+                                chDiv.classList.add('open');
+                                return matchedLi;
+                            }
+                        }
+                    } else {
+                        const lis = Array.from(chDiv.querySelectorAll('li[data-lecture-id]'));
+                        for (const li of lis) {
+                            const actualCourseId = li.dataset.courseId || currentCourse?.id;
+                            const lectId = li.dataset.lectureId;
+                            const prog = (actualCourseId && lectId) ? getLectureProgress(actualCourseId, lectId) : null;
+                            if (!(prog && prog.completed) && !li.classList.contains('completed')) {
+                                chDiv.classList.add('open');
+                                return li;
+                            }
+                        }
+                    }
+                }
+                return null;
+            }
+            const lis = Array.from(container.querySelectorAll('li[data-lecture-id]'));
+            for (const li of lis) {
+                const actualCourseId = li.dataset.courseId || currentCourse?.id;
+                const lectId = li.dataset.lectureId;
+                const prog = (actualCourseId && lectId) ? getLectureProgress(actualCourseId, lectId) : null;
+                if (!(prog && prog.completed) && !li.classList.contains('completed')) {
+                    return li;
+                }
+            }
+            return null;
+        }
+
+        function resolveInitialLectureToPlay(explicitLectureId, startTimeArg) {
+            let liToPlay = null;
+            let resumeTime = startTimeArg;
+            if (explicitLectureId) {
+                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${explicitLectureId}"]`);
+                if (!liToPlay) {
+                    // Check lazy-rendered chapters too so F5 restores lectures in collapsed chapters
+                    const chapters = Array.from(chapterListDiv.querySelectorAll('.chapter'));
+                    for (const chDiv of chapters) {
+                        const lazyLectures = chDiv._lazyChapter?.lectures;
+                        if (Array.isArray(lazyLectures) && lazyLectures.some(l => l && String(l.id) === String(explicitLectureId))) {
+                            ensureChapterLecturesRendered(chDiv);
+                            chDiv.classList.add('open');
+                            liToPlay = chDiv.querySelector(`li[data-lecture-id="${explicitLectureId}"]`);
+                            if (liToPlay) break;
+                        }
+                    }
+                }
+                if (liToPlay) return { liToPlay, resumeTime };
+            }
+
+            // Starting a playlist (no explicit lecture):
+            // 1. If lastPlayedLecture is still uncompleted (unticked), resume it at saved timestamp.
+            let lastPlayedLi = null;
+            if (currentCourse?.lastPlayedLecture?.lectureId) {
+                const lastId = currentCourse.lastPlayedLecture.lectureId;
+                lastPlayedLi = chapterListDiv.querySelector(`li[data-lecture-id="${lastId}"]`);
+                if (!lastPlayedLi) {
+                    const chapters = Array.from(chapterListDiv.querySelectorAll('.chapter'));
+                    for (const chDiv of chapters) {
+                        const lazyLectures = chDiv._lazyChapter?.lectures;
+                        if (Array.isArray(lazyLectures) && lazyLectures.some(l => l && String(l.id) === String(lastId))) {
+                            ensureChapterLecturesRendered(chDiv);
+                            lastPlayedLi = chDiv.querySelector(`li[data-lecture-id="${lastId}"]`);
+                            if (lastPlayedLi) break;
+                        }
+                    }
+                }
+                if (lastPlayedLi) {
+                    const actualCourseId = lastPlayedLi.dataset.courseId || currentCourse.id;
+                    const prog = getLectureProgress(actualCourseId, lastId);
+                    if (!(prog && prog.completed) && !lastPlayedLi.classList.contains('completed')) {
+                        if (resumeTime === null) {
+                            resumeTime = currentCourse.lastPlayedLecture.currentTime || null;
+                        }
+                        const parentCh = lastPlayedLi.closest('.chapter');
+                        if (parentCh) parentCh.classList.add('open');
+                        return { liToPlay: lastPlayedLi, resumeTime };
+                    }
+                }
+            }
+
+            // 2. Otherwise jump straight to the FIRST unticked (uncompleted) lecture in the playlist!
+            const firstUncompleted = findFirstUncompletedLectureLi(chapterListDiv);
+            if (firstUncompleted) {
+                return { liToPlay: firstUncompleted, resumeTime: 0 };
+            }
+
+            // 3. Fallback if every lecture is completed
+            if (lastPlayedLi) {
+                return { liToPlay: lastPlayedLi, resumeTime: resumeTime !== null ? resumeTime : (currentCourse.lastPlayedLecture?.currentTime || null) };
+            }
+            return { liToPlay: chapterListDiv.querySelector('li'), resumeTime };
+        }
+
         async function renderPlayer(courseId, lectureIdToPlay = null, originView = 'dashboard-view', startTime = null, subfolder = null) {
             isGoalsMode = false;
             currentGoalsLectures = [];
@@ -3356,21 +3469,8 @@ window.initCourseFlix = async function() {
                 }
             }
 
-            // Resume logic: try explicit lecture, then last played, then first lecture
-            let liToPlay = null;
-            let resumeTime = startTime;
-            if (lectureIdToPlay) {
-                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${lectureIdToPlay}"]`);
-            }
-            if (!liToPlay && currentCourse.lastPlayedLecture) {
-                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${currentCourse.lastPlayedLecture.lectureId}"]`);
-                if (liToPlay && resumeTime === null) {
-                    resumeTime = currentCourse.lastPlayedLecture.currentTime || null;
-                }
-            }
-            if (!liToPlay) {
-                liToPlay = chapterListDiv.querySelector('li');
-            }
+            // Resume logic: explicit lecture (F5/click) -> uncompleted lastPlayedLecture -> first unticked lecture -> fallback
+            const { liToPlay, resumeTime } = resolveInitialLectureToPlay(lectureIdToPlay, startTime);
             if (liToPlay) await playVideo(liToPlay, resumeTime);
         }
         async function renderGoalsPlayer(courseId, lectureIdToPlay) {
@@ -3451,7 +3551,7 @@ window.initCourseFlix = async function() {
                 liToPlay = chapterListDiv.querySelector(`li[data-course-id="${courseId}"][data-lecture-id="${lectureIdToPlay}"]`) || chapterListDiv.querySelector(`li[data-lecture-id="${lectureIdToPlay}"]`);
             }
             if (!liToPlay) {
-                liToPlay = chapterListDiv.querySelector('li');
+                liToPlay = findFirstUncompletedLectureLi(chapterListDiv) || chapterListDiv.querySelector('li');
             }
             if (liToPlay) await playVideo(liToPlay, null);
         }
@@ -3675,20 +3775,7 @@ window.initCourseFlix = async function() {
             updateMenuProgress(normalizedTopicPath || null);
             renderChapterList(chaptersToDisplay, lectureIdToPlay);
 
-            let liToPlay = null;
-            let resumeTime = startTime;
-            if (lectureIdToPlay) {
-                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${lectureIdToPlay}"]`);
-            }
-            if (!liToPlay && currentCourse.lastPlayedLecture) {
-                liToPlay = chapterListDiv.querySelector(`li[data-lecture-id="${currentCourse.lastPlayedLecture.lectureId}"]`);
-                if (liToPlay && resumeTime === null) {
-                    resumeTime = currentCourse.lastPlayedLecture.currentTime || null;
-                }
-            }
-            if (!liToPlay) {
-                liToPlay = chapterListDiv.querySelector('li');
-            }
+            const { liToPlay, resumeTime } = resolveInitialLectureToPlay(lectureIdToPlay, startTime);
             if (liToPlay) await playVideo(liToPlay, resumeTime);
         }
 
@@ -6118,12 +6205,16 @@ window.initCourseFlix = async function() {
                         lectures
                     };
                 });
+                const menuHeader = document.querySelector('#player-view .menu-header');
                 const snap = {
                     v: 1,
                     courseId: String(currentCourse.id),
                     lectureId: String(lectureId),
                     courseTitle: courseTitleMenu ? courseTitleMenu.textContent : (currentCourse.title || ''),
                     backText: backToLibraryBtn ? backToLibraryBtn.textContent : '← Back to Courses',
+                    courseStatsText: menuHeader?.querySelector('.course-stats')?.textContent || '',
+                    progressText: menuHeader?.querySelector('.menu-progress-text')?.textContent || '',
+                    progressWidth: menuHeader?.querySelector('.menu-progress-fill')?.style?.width || '0%',
                     sidebarCollapsed: state.sidebarCollapsed,
                     chapters
                 };
@@ -6150,6 +6241,15 @@ window.initCourseFlix = async function() {
                 }
                 if (backToLibraryBtn && snap.backText) {
                     backToLibraryBtn.textContent = snap.backText;
+                }
+                const menuHeader = document.querySelector('#player-view .menu-header');
+                if (menuHeader) {
+                    const statsEl = menuHeader.querySelector('.course-stats');
+                    const progTextEl = menuHeader.querySelector('.menu-progress-text');
+                    const progFillEl = menuHeader.querySelector('.menu-progress-fill');
+                    if (statsEl && snap.courseStatsText) statsEl.textContent = snap.courseStatsText;
+                    if (progTextEl && snap.progressText) progTextEl.textContent = snap.progressText;
+                    if (progFillEl && snap.progressWidth) progFillEl.style.width = snap.progressWidth;
                 }
                 if (chapterListDiv && Array.isArray(snap.chapters) && snap.chapters.length > 0) {
                     const frag = document.createDocumentFragment();
@@ -12653,11 +12753,16 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
             ) {
                 try {
                     const targetKey = parseCourseId(savedStateParsed.courseId);
-                    const singleCourse = await new Promise(resolve => {
-                        const req = getStore(STORE_NAME, 'readonly').get(targetKey);
-                        req.onsuccess = e => resolve(e.target.result || null);
-                        req.onerror = () => resolve(null);
-                    });
+                    // Load ONLY the active course + progress in parallel (~10-20ms, skips 4.5s read of all 14 courses!)
+                    // Waiting for progress ensures completed counts, checkmarks, statuses, AND bookmarks restore intact on F5.
+                    const [singleCourse] = await Promise.all([
+                        new Promise(resolve => {
+                            const req = getStore(STORE_NAME, 'readonly').get(targetKey);
+                            req.onsuccess = e => resolve(e.target.result || null);
+                            req.onerror = () => resolve(null);
+                        }),
+                        loadAllProgress()
+                    ]);
                     if (singleCourse) {
                         if (!Array.isArray(courses)) courses = [];
                         const existingIdx = courses.findIndex(c => String(c.id) === String(singleCourse.id));
@@ -12672,8 +12777,8 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                         }
                         await renderPlayer(savedStateParsed.courseId, savedStateParsed.lectureId, savedStateParsed.lastView, savedStateParsed.currentTime, savedStateParsed.subfolder);
                         fastRestoredPlayer = true;
-                        // Hydrate full catalog & progress quietly in the background
-                        Promise.all([loadAllProgress(), loadCoursesFromDB()]).catch(() => {});
+                        // Hydrate remaining courses quietly in the background
+                        loadCoursesFromDB().catch(() => {});
                     }
                 } catch (e) {
                     console.warn('[CourseFlix] Fast player restore fallback:', e);
