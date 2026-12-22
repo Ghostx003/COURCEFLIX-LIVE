@@ -6454,3 +6454,395 @@ select option, select optgroup {
     opacity: 1;
     pointer-events: auto;
 }
+
+/* ============================================================================
+   Modern Unified Playlist System (Player, Subfolder, YouTube, Goals, Master)
+   ============================================================================ */
+#lecture-menu {
+    width: 360px;
+    max-width: 92vw;
+    box-sizing: border-box;
+    background: linear-gradient(180deg, rgba(15, 19, 28, 0.98) 0%, rgba(11, 14, 21, 0.99) 100%);
+    border-right: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: 6px 0 28px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+}
+#lecture-menu.hidden {
+    margin-left: -360px;
+}
+
+#lecture-menu .menu-header {
+    padding: 14px 16px 12px;
+    box-sizing: border-box;
+    background: rgba(255, 255, 255, 0.02);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#lecture-menu .menu-header-top {
+    margin-bottom: 10px;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+#lecture-menu .back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--accent-primary);
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 999px;
+    padding: 4px 10px;
+    text-decoration: none;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#lecture-menu .back-link:hover {
+    background: rgba(255, 255, 255, 0.09);
+    border-color: var(--accent-primary);
+    text-decoration: none;
+    transform: translateX(-1px);
+}
+
+#lecture-menu #course-title-menu {
+    margin: 0 0 6px 0;
+    font-size: 0.96rem;
+    line-height: 1.32;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    color: var(--text-primary);
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    word-break: break-word;
+}
+
+#lecture-menu .course-stats {
+    font-size: 0.72rem;
+    color: var(--text-secondary);
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    margin-bottom: 8px;
+    line-height: 1.3;
+}
+
+#lecture-menu .menu-progress-container {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 0;
+}
+
+#lecture-menu .menu-progress-bar {
+    height: 6px;
+    width: 100%;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+}
+
+#lecture-menu .menu-progress-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent-primary) 0%, color-mix(in srgb, var(--accent-primary) 70%, #ffffff) 100%);
+    box-shadow: 0 0 12px var(--accent-glow);
+    transition: width 0.3s ease;
+}
+
+#lecture-menu .menu-progress-text {
+    font-size: 0.69rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.01em;
+    line-height: 1.25;
+}
+
+#chapter-list {
+    padding: 10px 10px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+#chapter-list::-webkit-scrollbar { width: 5px; }
+#chapter-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+
+#chapter-list .chapter {
+    background: rgba(255, 255, 255, 0.025);
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: border-color 0.2s ease, background 0.2s ease;
+}
+#chapter-list .chapter.open {
+    background: rgba(255, 255, 255, 0.035);
+    border-color: rgba(255, 255, 255, 0.1);
+}
+
+#chapter-list .chapter-title {
+    padding: 10px 12px;
+    border-radius: 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    color: var(--text-primary);
+    background: rgba(255, 255, 255, 0.02);
+    gap: 8px;
+    align-items: center;
+    border-bottom: 1px solid transparent;
+    transition: background 0.18s ease, border-color 0.18s ease;
+}
+#chapter-list .chapter.open > .chapter-title {
+    border-bottom-color: rgba(255, 255, 255, 0.06);
+}
+#chapter-list .chapter-title:hover {
+    background: rgba(255, 255, 255, 0.06);
+}
+#chapter-list .chapter-title-text {
+    font-size: 0.78rem;
+    line-height: 1.28;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+#chapter-list .chapter-drag-handle {
+    margin-left: -4px;
+    padding: 0 2px;
+    font-size: 0.72rem;
+    opacity: 0.3;
+}
+#chapter-list .chapter-title > i:not(.chapter-drag-handle) {
+    font-size: 0.68rem;
+    color: var(--text-secondary);
+    flex-shrink: 0;
+}
+#chapter-list .chapter-duration {
+    font-size: 0.66rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.06);
+    border-radius: 999px;
+    padding: 2px 7px;
+    margin-left: 6px;
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
+}
+
+#chapter-list .lecture-list {
+    padding: 6px;
+    margin: 0;
+    display: none;
+}
+#chapter-list .chapter.open > .lecture-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+#chapter-list .lecture-list li {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    justify-content: flex-start;
+    gap: 9px;
+    margin: 0;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+#chapter-list .lecture-list li:hover {
+    background: rgba(255, 255, 255, 0.055);
+    border-color: rgba(255, 255, 255, 0.07);
+}
+
+#chapter-list .lecture-list li.active {
+    background: rgba(16, 185, 129, 0.13);
+    background: color-mix(in srgb, var(--accent-primary) 14%, rgba(255, 255, 255, 0.03));
+    border-color: rgba(16, 185, 129, 0.38);
+    border-color: color-mix(in srgb, var(--accent-primary) 42%, transparent);
+    color: var(--text-primary);
+    box-shadow: inset 3px 0 0 var(--accent-primary), 0 4px 14px rgba(0, 0, 0, 0.18);
+}
+
+#chapter-list .lecture-checkbox {
+    width: 16px;
+    height: 16px;
+    margin-top: 2px;
+    border-radius: 5px;
+    border: 1.5px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.02);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.16s ease;
+}
+#chapter-list .lecture-checkbox:hover {
+    border-color: var(--accent-primary);
+    background: rgba(255, 255, 255, 0.06);
+}
+#chapter-list .lecture-checkbox.completed {
+    background: var(--accent-primary);
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 8px var(--accent-glow);
+}
+#chapter-list .lecture-checkbox i {
+    font-size: 9px;
+    color: #fff;
+}
+
+#chapter-list .lecture-row-body {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+}
+
+#chapter-list .lecture-title {
+    font-size: 0.77rem;
+    line-height: 1.32;
+    font-weight: 500;
+    color: var(--text-primary);
+    white-space: normal;
+    overflow: hidden;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    word-break: break-word;
+    cursor: text;
+    letter-spacing: -0.005em;
+}
+#chapter-list .lecture-list li.active .lecture-title {
+    font-weight: 600;
+    color: #ffffff;
+}
+#chapter-list .lecture-title.completed {
+    text-decoration: none;
+    color: var(--text-secondary);
+    opacity: 0.68;
+}
+
+#chapter-list .lecture-row-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+}
+
+#chapter-list .lecture-duration {
+    margin-left: 0;
+    font-size: 0.67rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.02em;
+    opacity: 0.85;
+}
+#chapter-list .lecture-list li.active .lecture-duration {
+    color: var(--accent-primary);
+    opacity: 1;
+}
+
+#chapter-list .lecture-row-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    flex-shrink: 0;
+}
+
+#chapter-list .status-btn {
+    margin-left: 0;
+    padding: 2px 7px;
+    border-radius: 999px;
+    font-size: 0.59rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    line-height: 1.4;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    color: var(--text-secondary);
+    transition: all 0.15s ease;
+}
+#chapter-list .status-btn:hover {
+    background: rgba(255, 255, 255, 0.12);
+    color: var(--text-primary);
+}
+#chapter-list .status-btn.review {
+    background: var(--status-review);
+    border-color: transparent;
+    color: #fff;
+}
+#chapter-list .status-btn.practice {
+    background: var(--status-practice);
+    border-color: transparent;
+    color: #fff;
+}
+
+#chapter-list .delete-custom-lecture-btn {
+    background: none;
+    border: none;
+    color: var(--text-secondary);
+    cursor: pointer;
+    padding: 2px 4px;
+    font-size: 0.68rem;
+    border-radius: 4px;
+    opacity: 0.65;
+    transition: opacity 0.15s ease, color 0.15s ease;
+}
+#chapter-list .delete-custom-lecture-btn:hover {
+    opacity: 1;
+    color: var(--accent-danger);
+}
+
+/* Consistent modern compact typography for Master / Upload lecture lists */
+#upload-lecture-list .lecture-item {
+    border-radius: 10px !important;
+    border: 1px solid rgba(255, 255, 255, 0.07) !important;
+    background: rgba(255, 255, 255, 0.025) !important;
+    padding: 8px 10px !important;
+    transition: background 0.16s ease, border-color 0.16s ease !important;
+}
+#upload-lecture-list .lecture-item-title {
+    font-size: 0.78rem !important;
+    line-height: 1.32 !important;
+}
+.master-playlist-item-title,
+.master-preview-item-title {
+    font-size: 0.78rem !important;
+    line-height: 1.32 !important;
+}
+.master-topic-sidebar,
+.master-playlist-controls {
+    border-color: rgba(255, 255, 255, 0.08);
+    background: rgba(255, 255, 255, 0.02);
+}
+
+/* Sleeker mobile/narrow viewport behavior */
+@media (max-width: 768px) {
+    #lecture-menu {
+        width: min(320px, 88vw);
+    }
+    #lecture-menu.hidden {
+        margin-left: calc(-1 * min(320px, 88vw));
+    }
+}

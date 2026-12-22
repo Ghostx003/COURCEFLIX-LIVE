@@ -4076,14 +4076,21 @@ window.initCourseFlix = async function() {
                 if (lecture.overrideCourseId) lectureLi.dataset.courseId = lecture.overrideCourseId;
 
                 const lectDisplayName = lecture.displayName || lecture.title || `Lecture ${lecture.id}`;
+                const safeLectName = String(lectDisplayName).replace(/"/g, '&quot;');
                 lectureLi.innerHTML = `
                     <div class="lecture-checkbox ${progress.completed ? 'completed' : ''}"><i class="fas fa-check"></i></div>
-                    <div class="lecture-title ${progress.completed ? 'completed' : ''}" title="${lectDisplayName} (Double-click to rename)">${lectDisplayName}</div>
-                    <span class="lecture-duration">${formatTime(lecture.duration)}</span>
-                    <button class="status-btn ${progress.status || ''}" data-lecture-name="${lectDisplayName}" data-duration="${lecture.duration}">
-                        ${progress.status ? progress.status.toUpperCase() : 'STATUS'}
-                    </button>
-                    ${(currentCourse && currentCourse.isCustomCourse) ? `<button class="delete-custom-lecture-btn" data-lecture-id="${lecture.id}" title="Delete Lecture" style="background:none; border:none; color:var(--text-secondary); cursor:pointer; margin-left:6px;"><i class="fas fa-trash"></i></button>` : ''}`;
+                    <div class="lecture-row-body">
+                        <div class="lecture-title ${progress.completed ? 'completed' : ''}" title="${safeLectName} (Double-click to rename)">${lectDisplayName}</div>
+                        <div class="lecture-row-meta">
+                            <span class="lecture-duration">${formatTime(lecture.duration)}</span>
+                            <div class="lecture-row-actions">
+                                <button class="status-btn ${progress.status || ''}" data-lecture-name="${safeLectName}" data-duration="${lecture.duration}">
+                                    ${progress.status ? progress.status.toUpperCase() : 'STATUS'}
+                                </button>
+                                ${(currentCourse && currentCourse.isCustomCourse) ? `<button class="delete-custom-lecture-btn" data-lecture-id="${lecture.id}" title="Delete Lecture"><i class="fas fa-trash"></i></button>` : ''}
+                            </div>
+                        </div>
+                    </div>`;
                 frag.appendChild(lectureLi);
             }
             lectureList.appendChild(frag);
@@ -4203,6 +4210,31 @@ window.initCourseFlix = async function() {
             return null;
         }
 
+        function advanceToNextLecture() {
+            if (!currentLectureLi) return false;
+            const nextLi = getNextLectureLi(currentLectureLi);
+            if (!nextLi) {
+                if (typeof showToast === 'function') {
+                    showToast('Playlist finished!');
+                }
+                return false;
+            }
+            const nextChapter = nextLi.closest('.chapter');
+            if (nextChapter && !nextChapter.classList.contains('open')) {
+                nextChapter.classList.add('open');
+            }
+            hideAutoplayOverlay();
+            const nextTitle = nextLi.querySelector('.lecture-title')?.textContent?.trim();
+            if (typeof showToast === 'function' && nextTitle) {
+                showToast(`Playing next: ${nextTitle}`);
+            }
+            playVideo(nextLi, 0);
+            try {
+                nextLi.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            } catch (e) {}
+            return true;
+        }
+
         function showAutoplayOverlay(nextLi, duration = 5) {
             if (document.getElementById('autoplay-overlay').classList.contains('visible')) return;
             pendingAutoplayLi = nextLi;
@@ -4292,6 +4324,9 @@ window.initCourseFlix = async function() {
             if (currentLectureLi) currentLectureLi.classList.remove('active');
             currentLectureLi = liElement;
             currentLectureLi.classList.add('active');
+            try {
+                currentLectureLi.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+            } catch (e) {}
             const lectureId = liElement.dataset.lectureId;
             window.currentLectureId = lectureId;
             window.currentActiveLectureId = lectureId;
@@ -6013,14 +6048,13 @@ window.initCourseFlix = async function() {
             }
         });
 
-        window.__courseflixYtOnEnded = (playImmediately = false) => {
+        window.__courseflixYtOnEnded = (playImmediately = true) => {
             if (!currentLectureLi) return;
-            const nextLi = getNextLectureLi(currentLectureLi);
-            if (!nextLi) return;
             if (playImmediately) {
-                playVideo(nextLi, null);
+                advanceToNextLecture();
             } else {
-                showAutoplayOverlay(nextLi, 5);
+                const nextLi = getNextLectureLi(currentLectureLi);
+                if (nextLi) showAutoplayOverlay(nextLi, 3);
             }
         };
 
@@ -6188,13 +6222,13 @@ window.initCourseFlix = async function() {
                     const durEl = chEl.querySelector('.chapter-duration');
                     const liEls = Array.from(chEl.querySelectorAll('li[data-lecture-id]')).slice(0, 120);
                     const lectures = liEls.map(li => {
-                        const nameEl = li.querySelector('.lecture-name');
+                        const nameEl = li.querySelector('.lecture-title') || li.querySelector('.lecture-name');
                         const lDurEl = li.querySelector('.lecture-duration');
                         return {
                             id: li.dataset.lectureId || '',
                             name: nameEl ? nameEl.textContent : (li.textContent || '').trim(),
                             duration: lDurEl ? lDurEl.textContent : '',
-                            completed: li.classList.contains('completed'),
+                            completed: li.classList.contains('completed') || !!li.querySelector('.lecture-checkbox.completed'),
                             active: String(li.dataset.lectureId) === String(lectureId)
                         };
                     });
@@ -6278,14 +6312,31 @@ window.initCourseFlix = async function() {
                             li.dataset.lectureId = lec.id || '';
                             if (lec.completed) li.classList.add('completed');
                             if (lec.active || String(lec.id) === String(savedState.lectureId)) li.classList.add('active');
-                            const nSpan = document.createElement('span');
-                            nSpan.className = 'lecture-name';
+
+                            const cb = document.createElement('div');
+                            cb.className = lec.completed ? 'lecture-checkbox completed' : 'lecture-checkbox';
+                            const chk = document.createElement('i');
+                            chk.className = 'fas fa-check';
+                            cb.appendChild(chk);
+
+                            const body = document.createElement('div');
+                            body.className = 'lecture-row-body';
+
+                            const nSpan = document.createElement('div');
+                            nSpan.className = lec.completed ? 'lecture-title completed' : 'lecture-title';
                             nSpan.textContent = lec.name || '';
+
+                            const meta = document.createElement('div');
+                            meta.className = 'lecture-row-meta';
                             const dSpan = document.createElement('span');
                             dSpan.className = 'lecture-duration';
                             dSpan.textContent = lec.duration || '';
-                            li.appendChild(nSpan);
-                            li.appendChild(dSpan);
+                            meta.appendChild(dSpan);
+
+                            body.appendChild(nSpan);
+                            body.appendChild(meta);
+                            li.appendChild(cb);
+                            li.appendChild(body);
                             ul.appendChild(li);
                         });
                         chDiv.appendChild(ul);
@@ -8770,6 +8821,11 @@ window.initCourseFlix = async function() {
             const bna = document.getElementById('brown-noise-audio');
             if (bna && !bna.paused) {
                 bna.pause();
+            }
+            // Auto-play the next lecture when current lecture finishes
+            if (currentLectureLi && !autoplayTriggered) {
+                autoplayTriggered = true;
+                advanceToNextLecture();
             }
         });
         let controlsTimeout = null;
