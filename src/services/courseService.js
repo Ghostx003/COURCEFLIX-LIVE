@@ -15,7 +15,13 @@ import { scanDirectoryTree, naturalSort } from './fileSystemService.js';
 import { calculateCourseProgress, invalidateCourseProgressCache } from './progressService.js';
 import { buildYouTubeChapters } from '../utils/youtubeUtils.js';
 import { showToast } from './utils.js';
-import { saveDashboardSnapshot, stripRedundantBase64InMemory } from '../utils/dashboardCache.js';
+import {
+    saveDashboardSnapshot,
+    stripRedundantBase64InMemory,
+    isServerKnownUnavailable,
+    markServerUnavailable,
+    markServerAvailable
+} from '../utils/dashboardCache.js';
 
 
 /**
@@ -39,8 +45,7 @@ let inFlightCoursesPromise = null;
  * @returns {Promise<Array<Object>>}
  */
 async function syncCoursesWithServer(courses) {
-    const srvKnownUnavailable = typeof window !== 'undefined' && window.__courseflixServerAvailable === false;
-    if (srvKnownUnavailable) return false;
+    if (isServerKnownUnavailable()) return false;
 
     let changed = false;
     try {
@@ -49,12 +54,12 @@ async function syncCoursesWithServer(courses) {
             : undefined;
         const res = await fetch('/api/courses', fetchOpts);
         if (res.status === 404) {
-            if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
+            markServerUnavailable();
             return false;
         }
         if (!res.ok) return false;
 
-        if (typeof window !== 'undefined') window.__courseflixServerAvailable = true;
+        markServerAvailable();
         const data = await res.json();
         if (data && Array.isArray(data.deletedCourseIds) && data.deletedCourseIds.length > 0) {
             const deletedSet = new Set(data.deletedCourseIds.map(String));
@@ -96,10 +101,6 @@ async function syncCoursesWithServer(courses) {
                     if (srvCourse.thumbnailFilename) {
                         if (existing.thumbnailFilename !== srvCourse.thumbnailFilename) {
                             existing.thumbnailFilename = srvCourse.thumbnailFilename;
-                            updated = true;
-                        }
-                        if (existing.thumbnail && typeof existing.thumbnail === 'string' && existing.thumbnail.startsWith('data:') && !existing._hasFreshLocalThumbnail) {
-                            delete existing.thumbnail;
                             updated = true;
                         }
                     } else if (srvCourse.thumbnail && existing.thumbnail !== srvCourse.thumbnail) {

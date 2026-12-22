@@ -4,6 +4,12 @@
  * so localhost and Tailscale origins share the same app state.
  */
 
+import {
+    isServerKnownUnavailable,
+    markServerUnavailable,
+    markServerAvailable
+} from '../utils/dashboardCache.js';
+
 const SHARED_KEYS = [
     'courseflix_goals_playlist',
     'courseflix_goals_playback_speed',
@@ -25,7 +31,7 @@ const SHARED_KEYS = [
 ];
 
 export async function pushAppStateKeys(keys = SHARED_KEYS) {
-    if (typeof window !== 'undefined' && window.__courseflixServerAvailable === false) return;
+    if (isServerKnownUnavailable()) return;
     try {
         const payload = {};
         let hasAny = false;
@@ -42,8 +48,10 @@ export async function pushAppStateKeys(keys = SHARED_KEYS) {
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload)
         });
-        if (res && res.status === 404 && typeof window !== 'undefined') {
-            window.__courseflixServerAvailable = false;
+        if (res && res.status === 404) {
+            markServerUnavailable();
+        } else if (res && res.ok) {
+            markServerAvailable();
         }
     } catch (e) {
         // Optional when offline
@@ -51,14 +59,15 @@ export async function pushAppStateKeys(keys = SHARED_KEYS) {
 }
 
 export async function syncSharedAppState() {
-    if (typeof window !== 'undefined' && window.__courseflixServerAvailable === false) return;
+    if (isServerKnownUnavailable()) return;
     try {
         const res = await fetch('/api/state');
         if (res.status === 404) {
-            if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
+            markServerUnavailable();
             return;
         }
         if (!res.ok) return;
+        markServerAvailable();
         const srvState = await res.json();
         if (!srvState || typeof srvState !== 'object') return;
 

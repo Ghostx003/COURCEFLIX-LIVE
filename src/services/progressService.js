@@ -11,6 +11,11 @@ import {
 } from '../db/progressRepository.js';
 import { putCourse as repoPutCourse } from '../db/coursesRepository.js';
 import { parseCourseId } from '../db/database.js';
+import {
+    isServerKnownUnavailable,
+    markServerUnavailable,
+    markServerAvailable
+} from '../utils/dashboardCache.js';
 
 // In-memory runtime map of lecture progress objects: { [progressId]: ProgressRecord }
 export let courseProgress = {};
@@ -63,7 +68,7 @@ export function isProgressLoaded() {
  * @returns {Promise<Object>} Map of progress records
  */
 async function syncProgressWithServer() {
-    if (typeof window !== 'undefined' && window.__courseflixServerAvailable === false) return false;
+    if (isServerKnownUnavailable()) return false;
     let changed = false;
     try {
         const fetchOpts = (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function')
@@ -71,12 +76,12 @@ async function syncProgressWithServer() {
             : undefined;
         const res = await fetch('/api/progress', fetchOpts);
         if (res.status === 404) {
-            if (typeof window !== 'undefined') window.__courseflixServerAvailable = false;
+            markServerUnavailable();
             return false;
         }
         if (!res.ok) return false;
 
-        if (typeof window !== 'undefined') window.__courseflixServerAvailable = true;
+        markServerAvailable();
         const srvProgress = await res.json();
         if (srvProgress && typeof srvProgress === 'object') {
             const toPush = {};

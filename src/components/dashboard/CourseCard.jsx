@@ -114,15 +114,25 @@ function CourseCard({
 
     const isDraggable = sortPref === 'custom';
     const isYouTube = !!(course.isYouTubeCourse || course.courseType === 'youtube');
-    const thumbUrl = isYouTube
+    const primaryThumbUrl = isYouTube
         ? (resolveCourseThumbUrl(course) || getYouTubeCourseThumbnail(course))
         : resolveCourseThumbUrl(course);
+    const fallbackThumbUrl =
+        primaryThumbUrl &&
+        primaryThumbUrl.startsWith('/api/thumbnails/') &&
+        course.thumbnail &&
+        typeof course.thumbnail === 'string'
+            ? course.thumbnail
+            : null;
+    const [useFallbackThumb, setUseFallbackThumb] = useState(false);
 
     useEffect(() => {
         setThumbFailed(false);
         setThumbLoaded(false);
-    }, [thumbUrl]);
+        setUseFallbackThumb(false);
+    }, [primaryThumbUrl]);
 
+    const thumbUrl = useFallbackThumb ? fallbackThumbUrl : primaryThumbUrl;
     const shouldRenderImg = !!(enableThumbnails && isInView && thumbUrl && !thumbFailed);
 
     return (
@@ -154,7 +164,14 @@ function CourseCard({
                         fetchPriority="low"
                         draggable={false}
                         onLoad={() => setThumbLoaded(true)}
-                        onError={() => setThumbFailed(true)}
+                        onError={() => {
+                            if (!useFallbackThumb && fallbackThumbUrl) {
+                                setUseFallbackThumb(true);
+                                setThumbLoaded(false);
+                            } else {
+                                setThumbFailed(true);
+                            }
+                        }}
                     />
                 )}
                 <i className={isYouTube ? 'fab fa-youtube' : 'fas fa-photo-video'}></i>

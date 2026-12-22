@@ -4,40 +4,101 @@
 
 const SNAPSHOT_KEY = 'courseflix_dashboard_snapshot_v1';
 const SNAPSHOT_VERSION = 1;
+const SERVER_UNAVAILABLE_KEY = 'courseflix_server_unavailable_v1';
 
 /**
- * Resolves the lightest possible thumbnail URL for a course.
- * Prefers server-streamed `/api/thumbnails/...` files over giant inline base64 strings
- * so the browser keeps decoded image bitmaps outside the JS heap and HTTP-caches them.
+ * Returns true if the local Tailscale/Vite API server is known to be unavailable
+ * in this session (e.g. static deployment returning 404 for /api/*).
+ */
+export function isServerKnownUnavailable() {
+    if (typeof window === 'undefined') return false;
+    if (window.__courseflixServerAvailable === false) return true;
+    try {
+        if (window.sessionStorage && window.sessionStorage.getItem(SERVER_UNAVAILABLE_KEY) === '1') {
+            window.__courseflixServerAvailable = false;
+            return true;
+        }
+    } catch {
+        // Ignore storage errors
+    }
+    return false;
+}
+
+/**
+ * Returns true only after an /api/* endpoint responded 200 OK in this session.
+ */
+export function isServerConfirmedAvailable() {
+    return typeof window !== 'undefined' && window.__courseflixServerAvailable === true;
+}
+
+export function markServerUnavailable() {
+    if (typeof window === 'undefined') return;
+    window.__courseflixServerAvailable = false;
+    try {
+        if (window.sessionStorage) {
+            window.sessionStorage.setItem(SERVER_UNAVAILABLE_KEY, '1');
+        }
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+export function markServerAvailable() {
+    if (typeof window === 'undefined') return;
+    window.__courseflixServerAvailable = true;
+    try {
+        if (window.sessionStorage) {
+            window.sessionStorage.removeItem(SERVER_UNAVAILABLE_KEY);
+        }
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+/**
+ * Builds the server thumbnail URL for a course if available.
+ */
+export function getServerThumbUrl(course) {
+    if (!course || !course.thumbnailFilename) return null;
+    if (isServerKnownUnavailable()) return null;
+    const v = course.thumbnailVersion || course.updatedAt || '';
+    return `/api/thumbnails/${encodeURIComponent(course.thumbnailFilename)}${v ? `?v=${encodeURIComponent(String(v))}` : ''}`;
+}
+
+/**
+ * Resolves the safest, lightest thumbnail URL for a course.
+ * - When the local media server is CONFIRMED available (200 OK), prefers `/api/thumbnails/...`
+ *   to keep large PNGs outside JS heap and HTTP-cached.
+ * - On static/offline hosts (or before server availability is confirmed), prefers inline
+ *   `course.thumbnail` so thumbnails never 404 or disappear!
  */
 export function resolveCourseThumbUrl(course, options = {}) {
     if (!course) return null;
     const { allowInlineDataUrl = true } = options;
 
-    // 1. If the user explicitly uploaded a brand-new thumbnail in this session that
-    // hasn't been assigned a server filename yet, honour it.
-    if (course.thumbnail && typeof course.thumbnail === 'string') {
+    const serverUrl = getServerThumbUrl(course);
+    const hasInline = !!(course.thumbnail && typeof course.thumbnail === 'string');
+
+    if (hasInline) {
         if (!course.thumbnail.startsWith('data:')) {
             return course.thumbnail;
         }
-        // If we have a server filename AND the inline data URL is NOT marked fresh,
-        // prefer the lightweight HTTP-cached server file to save MBs of heap/RAM.
-        if (course.thumbnailFilename && !course._hasFreshLocalThumbnail) {
-            const v = course.thumbnailVersion || course.updatedAt || '';
-            return `/api/thumbnails/${encodeURIComponent(course.thumbnailFilename)}${v ? `?v=${encodeURIComponent(String(v))}` : ''}`;
+        // Only prefer server file over inline base64 when server is CONFIRMED live
+        if (isServerConfirmedAvailable() && serverUrl && !course._hasFreshLocalThumbnail) {
+            return serverUrl;
         }
         if (allowInlineDataUrl) {
             return course.thumbnail;
         }
     }
 
-    // 2. Server-backed thumbnail file (best for memory & caching)
-    if (course.thumbnailFilename) {
-        const v = course.thumbnailVersion || course.updatedAt || '';
-        return `/api/thumbnails/${encodeURIComponent(course.thumbnailFilename)}${v ? `?v=${encodeURIComponent(String(v))}` : ''}`;
+    // No inline thumbnail — only try server file after the media server is CONFIRMED live
+    // (prevents 13+ /api/thumbnails/*.png 404 console errors on static hosts!)
+    if (isServerConfirmedAvailable() && serverUrl) {
+        return serverUrl;
     }
 
-    // 3. YouTube remote thumbnail URL (already tiny HTTPS URL)
+    // YouTube remote thumbnail URL (tiny HTTPS URL)
     if (course.youtubeThumbnailUrl) {
         return course.youtubeThumbnailUrl;
     }
@@ -166,12 +227,13 @@ export function saveDashboardSnapshot(courses) {
 }
 
 /**
- * Strips heavy inline base64 thumbnails from a course object in memory when a
- * server-backed `thumbnailFilename` already exists on disk. This avoids keeping
- * 10+ MB of redundant base64 strings inside JS heap / React state.
+ * Strips heavy inline base64 thumbnails from a course object in memory ONLY when the
+ * local media server is confirmed available and a server-backed `thumbnailFilename`
+ * exists. Never mutates courses on static/offline hosts.
  */
 export function stripRedundantBase64InMemory(course) {
     if (!course || typeof course !== 'object') return course;
+    if (!isServerConfirmedAvailable()) return course;
     if (
         course.thumbnail &&
         typeof course.thumbnail === 'string' &&
