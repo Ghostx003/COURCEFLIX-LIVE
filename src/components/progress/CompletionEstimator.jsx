@@ -77,9 +77,9 @@ export default function CompletionEstimator({ onClose }) {
         } catch (e) {}
     };
 
-    // Calculate aggregated course statistics
+    // Calculate aggregated course statistics (always fresh when courses/progress change so ignore toggles reflect immediately)
     const stats = useMemo(() => {
-        return calculateTotalProgressStats(courses, (c) => getCourseProgress(c));
+        return calculateTotalProgressStats(courses, (c) => getCourseProgress(c, true));
     }, [courses, getCourseProgress]);
 
     // Calculate completion forecast

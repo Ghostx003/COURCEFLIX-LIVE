@@ -227,13 +227,21 @@ export default function CompletionModal() {
       }
     };
 
+    const handleDataUpdated = () => {
+      if (window.courses && Array.isArray(window.courses) && window.courses.length > 0) {
+        setAllCourses(window.courses.map(c => ({ ...c })));
+      }
+    };
+
     window.addEventListener('open-completion-modal', handleOpen);
     window.addEventListener('courseflix:progress-updated', refreshData);
+    window.addEventListener('courseflix:data-updated', handleDataUpdated);
     window.addEventListener('courseflix:courses-loaded', handleCoursesLoaded);
 
     return () => {
       window.removeEventListener('open-completion-modal', handleOpen);
       window.removeEventListener('courseflix:progress-updated', refreshData);
+      window.removeEventListener('courseflix:data-updated', handleDataUpdated);
       window.removeEventListener('courseflix:courses-loaded', handleCoursesLoaded);
     };
   }, []);

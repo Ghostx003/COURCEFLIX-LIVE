@@ -318,19 +318,31 @@ export function CourseProvider({ children }) {
             }
         }
 
-        // 3. Immediately update time left display
+        // 3. Immediately update time left display & notify React/legacy consumers
         if (typeof window.updateTotalTimeLeftDisplay === 'function') {
             window.updateTotalTimeLeftDisplay();
         }
-
         if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
-            window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
         }
 
-        // 4. Persist to IndexedDB in background
+        // 4. Persist to IndexedDB, THEN emit progress-updated & refresh snapshot so IndexedDB readers never see stale state!
         try {
             await serviceToggleCourseIgnored(courseId, isIgnored, subfolder);
+            invalidateCourseProgressCache(courseId);
+            if (typeof window !== 'undefined' && typeof window.invalidateCourseProgressCache === 'function') {
+                window.invalidateCourseProgressCache(courseId);
+            }
+            if (typeof window !== 'undefined' && Array.isArray(window.courses)) {
+                saveDashboardSnapshot(window.courses);
+            }
+            if (typeof window.updateTotalTimeLeftDisplay === 'function') {
+                window.updateTotalTimeLeftDisplay();
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('courseflix:progress-updated'));
+                window.dispatchEvent(new CustomEvent('courseflix:data-updated'));
+            }
         } catch (err) {
             console.error(`[CourseProvider] Error toggling ignore for ${courseId}:`, err);
             reloadCourses();

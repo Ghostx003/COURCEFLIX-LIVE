@@ -1315,7 +1315,7 @@ window.initCourseFlix = async function() {
             courseList.forEach(course => {
                 if (!course || course.isIgnored === true || course.isIgnored === 'true') return;
                 
-                const prog = calculateCourseProgress(course, false);
+                const prog = calculateCourseProgress(course, true);
                 const cTotalSec = (prog.activeTotalDuration !== undefined) ? prog.activeTotalDuration : (prog.totalDuration || 0);
                 const cSecondsLeft = (prog.activeRemainingDuration !== undefined) ? prog.activeRemainingDuration : (prog.remainingDuration || 0);
                 const cCompletedSec = Math.max(0, cTotalSec - cSecondsLeft);
