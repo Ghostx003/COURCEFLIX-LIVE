@@ -43,10 +43,15 @@ export function CourseProvider({ children }) {
 
     const hydratePromiseRef = useRef(null);
     const rafUpdateRef = useRef(null);
+    const fullListHydratedRef = useRef(false);
+    const initialPriorityDoneRef = useRef(false);
+    const singleCourseRequestsRef = useRef(new Map());
+    const deferredHydrateTimerRef = useRef(null);
+    const reloadCoursesRef = useRef(null);
 
-    // Keep lightweight snapshot fresh whenever real hydrated courses change
+    // Keep lightweight snapshot fresh whenever the FULL real hydrated course list changes
     useEffect(() => {
-        if (coursesHydrated && Array.isArray(courses) && courses.length > 0) {
+        if (coursesHydrated && fullListHydratedRef.current && Array.isArray(courses) && courses.length > 0) {
             saveDashboardSnapshot(courses);
         }
     }, [courses, coursesHydrated]);
@@ -70,14 +75,105 @@ export function CourseProvider({ children }) {
         });
     }, []);
 
+    // Helper: detect if initial URL hash is a specific subcourse so we load JUST that 1 course first
+    // instead of blocking IndexedDB with a full 10MB getAll() across all courses.
+    const getInitialSubcourseCourseId = () => {
+        if (typeof window === 'undefined') return null;
+        const hash = window.location.hash || '';
+        const clean = decodeURIComponent(hash.startsWith('#') ? hash.slice(1) : hash).trim().replace(/^\/+/, '');
+        if (clean.startsWith('subcourse/')) {
+            const cid = clean.slice('subcourse/'.length).split('/')[0];
+            if (cid && cid !== 'master-playlist' && cid !== 'master-playlists') return cid;
+        }
+        return null;
+    };
+
+    const isInitialPlayerReload = () => {
+        if (typeof window === 'undefined') return false;
+        try {
+            const raw = sessionStorage.getItem('courseflixState');
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            if (!parsed || parsed.view !== 'player-view' || !parsed.courseId || !parsed.lectureId) return false;
+            if (parsed.isMasterPlaylist || parsed.isMasterTopic || parsed.isGoalsPlaylist) return false;
+            const navEntries = performance.getEntriesByType('navigation');
+            const isReload = navEntries.length > 0 && navEntries[0].type === 'reload';
+            const isFromExternal = navEntries.length > 0 && navEntries[0].type === 'navigate' && document.referrer && !document.referrer.endsWith('index.html');
+            const isExplicit = !isReload && (isFromExternal || (window.location.hash && window.location.hash !== '#player-view'));
+            return !isExplicit;
+        } catch {
+            return false;
+        }
+    };
+
+    // Deduplicated single-course IndexedDB fetch so CourseContext and SubcourseView
+    // share the exact same store.get(id) read with zero duplicate queries.
+    const fetchSingleCourseDeduped = useCallback((courseId) => {
+        const key = String(courseId);
+        const existingPromise = singleCourseRequestsRef.current.get(key);
+        if (existingPromise) return existingPromise;
+        const req = serviceGetCourse(courseId).finally(() => {
+            singleCourseRequestsRef.current.delete(key);
+        });
+        singleCourseRequestsRef.current.set(key, req);
+        return req;
+    }, []);
+
     // Phase 1: Pull courses from IndexedDB IMMEDIATELY (never blocked by progress/durations!)
-    // Phase 2: Load progress & recompute durations right after courses are rendered & enterable.
+    // On #subcourse/<id> or player-view F5, load ONLY that single course first (~10-20ms) and
+    // defer the full catalog getAll() so IndexedDB has zero contention!
     const reloadCourses = useCallback(async () => {
         if (hydratePromiseRef.current) {
             return hydratePromiseRef.current;
         }
         const task = (async () => {
             try {
+                // Fast single-course priority path on first mount inside a subcourse or single-course player
+                if (!initialPriorityDoneRef.current) {
+                    initialPriorityDoneRef.current = true;
+                    const subCourseId = getInitialSubcourseCourseId();
+                    if (subCourseId) {
+                        const [singleCourse] = await Promise.all([
+                            fetchSingleCourseDeduped(subCourseId).catch(() => null),
+                            loadAllProgress().catch(() => null)
+                        ]);
+                        if (singleCourse) {
+                            calculateCourseProgress(singleCourse, true);
+                            setCourses(prev => {
+                                const list = Array.isArray(prev) ? prev.slice() : [];
+                                const idx = list.findIndex(c => String(c.id) === String(singleCourse.id));
+                                if (idx !== -1) list[idx] = singleCourse;
+                                else list.push(singleCourse);
+                                if (typeof window !== 'undefined') window.courses = list;
+                                return list;
+                            });
+                            setCoursesHydrated(true);
+                            setDurationsReady(true);
+                            setLoading(false);
+                        }
+                        // Defer full catalog scan quietly until after active subcourse is painted
+                        if (deferredHydrateTimerRef.current) clearTimeout(deferredHydrateTimerRef.current);
+                        deferredHydrateTimerRef.current = setTimeout(() => {
+                            deferredHydrateTimerRef.current = null;
+                            if (!hydratePromiseRef.current && reloadCoursesRef.current) {
+                                reloadCoursesRef.current();
+                            }
+                        }, 300);
+                        return singleCourse ? [singleCourse] : [];
+                    }
+                    if (isInitialPlayerReload()) {
+                        // Let legacy.js fast single-course player restore run with zero IDB contention!
+                        if (deferredHydrateTimerRef.current) clearTimeout(deferredHydrateTimerRef.current);
+                        deferredHydrateTimerRef.current = setTimeout(() => {
+                            deferredHydrateTimerRef.current = null;
+                            if (!hydratePromiseRef.current && reloadCoursesRef.current) {
+                                reloadCoursesRef.current();
+                            }
+                        }, 450);
+                        return [];
+                    }
+                }
+
                 // Start progress fetch in parallel, DO NOT await it before rendering courses!
                 const progressPromise = loadAllProgress().catch(err => {
                     console.warn('[CourseProvider] Progress load failed:', err);
@@ -86,6 +182,7 @@ export function CourseProvider({ children }) {
 
                 const fetched = await serviceGetCourses();
                 const fullList = Array.isArray(fetched) ? fetched : [];
+                fullListHydratedRef.current = true;
 
                 // If progress already finished, compute stats using cache; otherwise paint courses first!
                 const progDone = isProgressLoaded();
@@ -130,18 +227,22 @@ export function CourseProvider({ children }) {
 
         hydratePromiseRef.current = task;
         return task;
-    }, []);
+    }, [fetchSingleCourseDeduped]);
+
+    useEffect(() => {
+        reloadCoursesRef.current = reloadCourses;
+    }, [reloadCourses]);
 
     // Allows entering a course immediately even if clicked before full IndexedDB hydration completes
     const ensureCourseLoaded = useCallback(async (courseId) => {
         if (typeof window !== 'undefined' && Array.isArray(window.courses)) {
             const existing = window.courses.find(c => String(c.id) === String(courseId));
-            if (existing && !existing.isSnapshotShell) {
+            if (existing && !existing.isSnapshotShell && !existing.isSubcourseSnapshot) {
                 return existing;
             }
         }
         try {
-            const fullCourse = await serviceGetCourse(courseId);
+            const fullCourse = await fetchSingleCourseDeduped(courseId);
             if (fullCourse && typeof window !== 'undefined') {
                 if (!Array.isArray(window.courses)) window.courses = [];
                 const idx = window.courses.findIndex(c => String(c.id) === String(courseId));
@@ -156,7 +257,7 @@ export function CourseProvider({ children }) {
             console.warn('[CourseProvider] ensureCourseLoaded failed:', err);
             return null;
         }
-    }, []);
+    }, [fetchSingleCourseDeduped]);
 
     useEffect(() => {
         // Only hit IndexedDB once on mount. After that, rely on coalesced events.
@@ -169,6 +270,9 @@ export function CourseProvider({ children }) {
             if (incoming) {
                 if (typeof window !== 'undefined') {
                     window.courses = incoming;
+                }
+                if (incoming.length > 0 && incoming.every(c => c && !c.isSnapshotShell)) {
+                    fullListHydratedRef.current = true;
                 }
                 if (isProgressLoaded()) {
                     incoming.forEach(c => {
@@ -197,6 +301,10 @@ export function CourseProvider({ children }) {
 
         return () => {
             if (rafUpdateRef.current) cancelAnimationFrame(rafUpdateRef.current);
+            if (deferredHydrateTimerRef.current) {
+                clearTimeout(deferredHydrateTimerRef.current);
+                deferredHydrateTimerRef.current = null;
+            }
             window.removeEventListener('courseflix:courses-loaded', handleCoursesLoaded);
             window.removeEventListener('courseflix:data-updated', handleDataUpdated);
             window.removeEventListener('courseflix:progress-updated', handleProgressUpdated);

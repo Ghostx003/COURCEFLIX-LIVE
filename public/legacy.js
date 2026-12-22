@@ -13059,7 +13059,12 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                 try { savedStateParsed = JSON.parse(initialSavedState); } catch(e) {}
             }
 
-            if (savedStateParsed && savedStateParsed.view === 'player-view') {
+            const navEntriesEarly = performance.getEntriesByType("navigation");
+            const isReloadEarly = navEntriesEarly.length > 0 && navEntriesEarly[0].type === "reload";
+            const isFromExternalEarly = navEntriesEarly.length > 0 && navEntriesEarly[0].type === "navigate" && document.referrer && !document.referrer.endsWith('index.html');
+            const isExplicitNavEarly = !isReloadEarly && (isFromExternalEarly || (window.location.hash && window.location.hash !== '#player-view'));
+
+            if (!isExplicitNavEarly && savedStateParsed && savedStateParsed.view === 'player-view') {
                 initialTargetView = 'player-view';
             } else if (initialHash) {
                 if (initialHash.startsWith('master-playlist/')) {
@@ -13080,10 +13085,6 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
             }
 
             // Frame-0 instant playlist restore BEFORE opening IndexedDB (zero blank flash on F5!)
-            const navEntriesEarly = performance.getEntriesByType("navigation");
-            const isReloadEarly = navEntriesEarly.length > 0 && navEntriesEarly[0].type === "reload";
-            const isFromExternalEarly = navEntriesEarly.length > 0 && navEntriesEarly[0].type === "navigate" && document.referrer && !document.referrer.endsWith('index.html');
-            const isExplicitNavEarly = !isReloadEarly && (isFromExternalEarly || (window.location.hash && window.location.hash !== '#player-view'));
             let paintedPlayerSnapshot = false;
             if (!isExplicitNavEarly && savedStateParsed && savedStateParsed.view === 'player-view' && savedStateParsed.courseId) {
                 paintedPlayerSnapshot = paintPlayerSnapshotInstant(savedStateParsed);
@@ -13139,10 +13140,18 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
             }
 
             if (!fastRestoredPlayer) {
-                await Promise.all([
-                    loadAllProgress(),
-                    loadCoursesFromDB()
-                ]);
+                if (initialTargetView === 'subcourse-view') {
+                    // Let React SubcourseView read JUST the active course with zero IndexedDB getAll() contention!
+                    await loadAllProgress();
+                    setTimeout(() => {
+                        loadCoursesFromDB().catch(() => {});
+                    }, 500);
+                } else {
+                    await Promise.all([
+                        loadAllProgress(),
+                        loadCoursesFromDB()
+                    ]);
+                }
             }
             
             const urlParams = new URLSearchParams(window.location.search);
@@ -13314,8 +13323,17 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                     return;
                 }
 
+                const decodedHash = decodeURIComponent(hash).replace(/^\/+/, '');
+
+                // React SubcourseView handles direct #subcourse/<id>/... reloads via a single-course
+                // IndexedDB get(id). Do NOT trigger a blocking 10MB getAll() here!
+                const isDirectSubcourseIdRoute = decodedHash.startsWith('subcourse/') && (() => {
+                    const firstSeg = decodedHash.substring('subcourse/'.length).split('/')[0];
+                    return /^\d+$/.test(firstSeg);
+                })();
+
                 if (typeof ensureDB === 'function') await ensureDB();
-                if ((typeof courses === 'undefined' || !courses || courses.length === 0) && typeof loadCoursesFromDB === 'function') {
+                if (!isDirectSubcourseIdRoute && (typeof courses === 'undefined' || !courses || courses.length === 0) && typeof loadCoursesFromDB === 'function') {
                     try {
                         await loadCoursesFromDB();
                     } catch (e) {
@@ -13323,7 +13341,12 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
                     }
                 }
 
-                const decodedHash = decodeURIComponent(hash).replace(/^\/+/, '');
+                if (isDirectSubcourseIdRoute) {
+                    if (typeof switchView === 'function') {
+                        switchView('subcourse-view', false);
+                    }
+                    return;
+                }
 
                 if (decodedHash === 'filter-results-view') {
                     window.location.hash = '#home-view';
