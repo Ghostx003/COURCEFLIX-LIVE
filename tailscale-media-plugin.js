@@ -4,6 +4,7 @@ import fs from 'fs';
 import { execSync } from 'child_process';
 import { fileURLToPath } from 'url';
 import { buildUnifiedCatalog } from './tools/build-unified-catalog.js';
+import { fetchYouTubePlaylistData } from './api/youtube/playlist.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -882,6 +883,22 @@ export function tailscaleSyncPlugin() {
                         res.end(JSON.stringify({ success: true }));
                         return;
                     }
+                }
+
+                // 8d. POST /api/youtube/playlist - Fetch all videos from a public/unlisted YouTube playlist
+                if (url.pathname === '/api/youtube/playlist' && req.method === 'POST') {
+                    const body = await getJsonBody();
+                    const playlistId = String(body?.playlistId || '').trim();
+                    try {
+                        const data = await fetchYouTubePlaylistData(playlistId);
+                        res.setHeader('Content-Type', 'application/json');
+                        res.end(JSON.stringify(data));
+                    } catch (err) {
+                        res.statusCode = 400;
+                        res.setHeader('Content-Type', 'application/json');
+                        res.end(JSON.stringify({ error: err?.message || 'Failed to fetch YouTube playlist.' }));
+                    }
+                    return;
                 }
 
                 // 8c. POST /api/youtube/durations - Fetch real video durations (seconds) from YouTube watch pages

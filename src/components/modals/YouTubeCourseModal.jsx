@@ -5,6 +5,8 @@ import { calculateCourseProgress, getLectureProgress, invalidateCourseProgressCa
 import { showToast } from '../../services/utils.js';
 import {
     parseYouTubeUrlsFromText,
+    extractYouTubePlaylistId,
+    fetchYouTubePlaylist,
     generateYouTubeId,
     createYouTubeVideoItem,
     fetchYouTubeVideoMeta,
@@ -95,6 +97,16 @@ export default function YouTubeCourseModal() {
     const [dragOverVideo, setDragOverVideo] = useState(null);
     const [dragOverFolderCard, setDragOverFolderCard] = useState(null);
 
+    // YouTube Playlist Auto-Detect & Video Selector state
+    const [playlistUrlInput, setPlaylistUrlInput] = useState('');
+    const [playlistLoading, setPlaylistLoading] = useState(false);
+    const [playlistError, setPlaylistError] = useState('');
+    const [fetchedPlaylist, setFetchedPlaylist] = useState(null); // { playlistId, title, author, videos }
+    const [selectedPlaylistIds, setSelectedPlaylistIds] = useState(() => new Set());
+    const [playlistSearch, setPlaylistSearch] = useState('');
+    const [playlistTargetFolderId, setPlaylistTargetFolderId] = useState('__root__');
+    const lastAutoFetchedRef = useRef('');
+
     const isMountedRef = useRef(true);
     useEffect(() => {
         isMountedRef.current = true;
@@ -123,6 +135,14 @@ export default function YouTubeCourseModal() {
         setDragOverFolderTarget(null);
         setDragOverVideo(null);
         setDragOverFolderCard(null);
+        setPlaylistUrlInput('');
+        setPlaylistLoading(false);
+        setPlaylistError('');
+        setFetchedPlaylist(null);
+        setSelectedPlaylistIds(new Set());
+        setPlaylistSearch('');
+        setPlaylistTargetFolderId('__root__');
+        lastAutoFetchedRef.current = '';
     }, []);
 
     useEffect(() => {
@@ -205,8 +225,115 @@ export default function YouTubeCourseModal() {
         return ytVideos.filter(v => (folderId ? v.folderId === folderId : !v.folderId));
     }, [ytVideos]);
 
+    const handleFetchPlaylist = useCallback(async (rawUrl, targetFolderId = null) => {
+        const clean = String(rawUrl || '').trim();
+        const pid = extractYouTubePlaylistId(clean);
+        if (!pid) {
+            setPlaylistError('Paste a valid public YouTube playlist link (e.g. youtube.com/playlist?list=PL...).');
+            return false;
+        }
+        setPlaylistError('');
+        setPlaylistLoading(true);
+        setPlaylistTargetFolderId(targetFolderId || '__root__');
+        try {
+            const data = await fetchYouTubePlaylist(pid);
+            if (!isMountedRef.current) return false;
+            setFetchedPlaylist(data);
+            setSelectedPlaylistIds(new Set(data.videos.map(v => v.videoId)));
+            setPlaylistSearch('');
+            showToast(`Found ${data.videos.length} videos in "${data.title}"`, false);
+            return true;
+        } catch (err) {
+            if (!isMountedRef.current) return false;
+            setPlaylistError(err?.message || 'Could not fetch playlist. Make sure it is Public or Unlisted.');
+            return false;
+        } finally {
+            if (isMountedRef.current) setPlaylistLoading(false);
+        }
+    }, []);
+
+    // Auto-detect playlist link as soon as the user pastes it into the Playlist Importer
+    const handlePlaylistInputChange = (val) => {
+        setPlaylistUrlInput(val);
+        setPlaylistError('');
+        const pid = extractYouTubePlaylistId(val);
+        if (pid && pid !== lastAutoFetchedRef.current && !playlistLoading) {
+            lastAutoFetchedRef.current = pid;
+            handleFetchPlaylist(val, playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId);
+        }
+    };
+
+    const handleConfirmAddPlaylistVideos = () => {
+        if (!fetchedPlaylist || selectedPlaylistIds.size === 0) return;
+        const chosen = fetchedPlaylist.videos.filter(v => selectedPlaylistIds.has(v.videoId));
+        if (chosen.length === 0) return;
+
+        const targetFolder = playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId;
+        const existingIds = new Set(ytVideos.map(v => v.id));
+
+        const addedItems = chosen.map(v => {
+            const item = createYouTubeVideoItem(v.videoId, {
+                title: v.title,
+                duration: v.duration || 0,
+                folderId: targetFolder,
+                existingIds,
+                customTitle: false
+            });
+            existingIds.add(item.id);
+            return item;
+        });
+
+        setYtVideos(prev => [...prev, ...addedItems]);
+        if (targetFolder) {
+            setCollapsedFolders(prev => ({ ...prev, [targetFolder]: false }));
+        }
+        // Auto-fill course title & faculty if blank
+        if (!title.trim() && fetchedPlaylist.title) {
+            setTitle(fetchedPlaylist.title);
+            setTitleError('');
+        }
+        if (!facultyName.trim() && fetchedPlaylist.author) {
+            setFacultyName(fetchedPlaylist.author);
+        }
+        setIsDirty(true);
+
+        // Fetch durations only for videos where playlist didn't return one
+        const missingDurIds = addedItems.filter(i => !i.duration || i.duration <= 0).map(i => i.videoId);
+        if (missingDurIds.length > 0) {
+            fetchYouTubeDurations(missingDurIds).then(durations => {
+                if (!isMountedRef.current || !durations || Object.keys(durations).length === 0) return;
+                setYtVideos(prev => prev.map(v => {
+                    const dur = Number(durations[v.videoId]) || 0;
+                    return (dur > 0 && (!v.duration || v.duration <= 0)) ? { ...v, duration: dur } : v;
+                }));
+            });
+        }
+
+        showToast(`Added ${addedItems.length} video(s) from playlist. Click Save to finish!`, false);
+        setFetchedPlaylist(null);
+        setSelectedPlaylistIds(new Set());
+        setPlaylistUrlInput('');
+        setPlaylistSearch('');
+        lastAutoFetchedRef.current = '';
+    };
+
     const handleAddUrls = useCallback((targetFolderId, rawText, customTitleRaw) => {
         const targetKey = targetFolderId || '__root__';
+
+        // Auto-detect full YouTube playlist URLs pasted right into the Add Video bar!
+        const detectedPlaylistId = extractYouTubePlaylistId(rawText);
+        if (detectedPlaylistId && !/\n/.test(rawText.trim())) {
+            setPlaylistUrlInput(rawText.trim());
+            lastAutoFetchedRef.current = detectedPlaylistId;
+            setErrorsByTarget(prev => {
+                const next = { ...prev };
+                delete next[targetKey];
+                return next;
+            });
+            handleFetchPlaylist(rawText.trim(), targetFolderId || null);
+            return true;
+        }
+
         const { valid, invalid } = parseYouTubeUrlsFromText(rawText);
 
         if (valid.length === 0) {
@@ -287,7 +414,7 @@ export default function YouTubeCourseModal() {
         });
 
         return true;
-    }, [ytVideos]);
+    }, [ytVideos, handleFetchPlaylist]);
 
     const handleUpdateVideoTitle = (videoItemId, newTitle) => {
         setYtVideos(prev => prev.map(v =>
@@ -893,6 +1020,208 @@ export default function YouTubeCourseModal() {
                         </div>
 
                         <div className="yt-main-scroll">
+                            {/* YouTube Playlist Auto-Detect Importer */}
+                            <section className="yt-playlist-importer">
+                                <div className="yt-playlist-importer-top">
+                                    <div className="yt-playlist-badge">
+                                        <i className="fab fa-youtube"></i> Import Entire Playlist
+                                    </div>
+                                    <span className="yt-playlist-hint">Paste a playlist link — auto-detects &amp; lets you pick which videos to save</span>
+                                </div>
+                                <div className="yt-playlist-input-row">
+                                    <input
+                                        type="text"
+                                        className="yt-input"
+                                        value={playlistUrlInput}
+                                        onChange={(e) => handlePlaylistInputChange(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleFetchPlaylist(
+                                                    playlistUrlInput,
+                                                    playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId
+                                                );
+                                            }
+                                        }}
+                                        placeholder="https://www.youtube.com/playlist?list=PL... (auto-detects on paste)"
+                                    />
+                                    <button
+                                        type="button"
+                                        className="yt-playlist-fetch-btn"
+                                        disabled={playlistLoading || !playlistUrlInput.trim()}
+                                        onClick={() => handleFetchPlaylist(
+                                            playlistUrlInput,
+                                            playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId
+                                        )}
+                                    >
+                                        {playlistLoading
+                                            ? <><i className="fas fa-spinner fa-spin"></i> Fetching...</>
+                                            : <><i className="fas fa-download"></i> Fetch Playlist</>}
+                                    </button>
+                                </div>
+                                {playlistError && (
+                                    <div className="yt-inline-error" style={{ marginTop: '8px' }}>
+                                        <i className="fas fa-exclamation-circle"></i>
+                                        <span>{playlistError}</span>
+                                    </div>
+                                )}
+
+                                {fetchedPlaylist && (() => {
+                                    const q = playlistSearch.trim().toLowerCase();
+                                    const filteredList = fetchedPlaylist.videos.filter((v, idx) => {
+                                        if (!q) return true;
+                                        return v.title.toLowerCase().includes(q) || String(idx + 1) === q;
+                                    });
+                                    const formatSecs = (secs) => {
+                                        const s = Math.max(0, Math.floor(secs || 0));
+                                        if (!s) return '';
+                                        const h = Math.floor(s / 3600);
+                                        const m = Math.floor((s % 3600) / 60);
+                                        const sec = s % 60;
+                                        return h > 0
+                                            ? `${h}:${String(m).padStart(2, '0')}:${String(sec).padStart(2, '0')}`
+                                            : `${m}:${String(sec).padStart(2, '0')}`;
+                                    };
+                                    return (
+                                        <div className="yt-playlist-picker">
+                                            <div className="yt-playlist-picker-header">
+                                                <div className="yt-playlist-picker-meta">
+                                                    <h4>{fetchedPlaylist.title}</h4>
+                                                    <span>
+                                                        {fetchedPlaylist.author ? `${fetchedPlaylist.author} • ` : ''}
+                                                        {fetchedPlaylist.videos.length} videos found
+                                                    </span>
+                                                </div>
+                                                <span className="yt-playlist-selected-pill">
+                                                    Selected: {selectedPlaylistIds.size} / {fetchedPlaylist.videos.length}
+                                                </span>
+                                            </div>
+
+                                            <div className="yt-playlist-picker-controls">
+                                                <input
+                                                    type="text"
+                                                    className="yt-input yt-playlist-search"
+                                                    value={playlistSearch}
+                                                    onChange={(e) => setPlaylistSearch(e.target.value)}
+                                                    placeholder="Filter playlist videos..."
+                                                />
+                                                {ytFolders.length > 0 && (
+                                                    <select
+                                                        className="yt-move-select"
+                                                        value={playlistTargetFolderId}
+                                                        onChange={(e) => setPlaylistTargetFolderId(e.target.value)}
+                                                        title="Target folder"
+                                                    >
+                                                        <option value="__root__">Main Course</option>
+                                                        {ytFolders.map(f => (
+                                                            <option key={f.id} value={f.id}>{f.name}</option>
+                                                        ))}
+                                                    </select>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    className="yt-subtle-btn"
+                                                    onClick={() => setSelectedPlaylistIds(prev => {
+                                                        const next = new Set(prev);
+                                                        filteredList.forEach(v => next.add(v.videoId));
+                                                        return next;
+                                                    })}
+                                                >
+                                                    Select All
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="yt-subtle-btn"
+                                                    onClick={() => setSelectedPlaylistIds(prev => {
+                                                        const next = new Set(prev);
+                                                        filteredList.forEach(v => next.delete(v.videoId));
+                                                        return next;
+                                                    })}
+                                                >
+                                                    Deselect All
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="yt-subtle-btn"
+                                                    onClick={() => setSelectedPlaylistIds(prev => {
+                                                        const next = new Set(prev);
+                                                        filteredList.forEach(v => {
+                                                            if (next.has(v.videoId)) next.delete(v.videoId);
+                                                            else next.add(v.videoId);
+                                                        });
+                                                        return next;
+                                                    })}
+                                                >
+                                                    Invert
+                                                </button>
+                                            </div>
+
+                                            <div className="yt-playlist-picker-list">
+                                                {filteredList.length === 0 ? (
+                                                    <div className="yt-empty-zone">No videos match &ldquo;{playlistSearch}&rdquo;</div>
+                                                ) : (
+                                                    filteredList.map((v) => {
+                                                        const realIdx = fetchedPlaylist.videos.indexOf(v);
+                                                        const checked = selectedPlaylistIds.has(v.videoId);
+                                                        const durLabel = formatSecs(v.duration);
+                                                        return (
+                                                            <label
+                                                                key={v.videoId}
+                                                                className={`yt-playlist-pick-row ${checked ? 'is-selected' : ''}`}
+                                                            >
+                                                                <input
+                                                                    type="checkbox"
+                                                                    checked={checked}
+                                                                    onChange={() => setSelectedPlaylistIds(prev => {
+                                                                        const next = new Set(prev);
+                                                                        if (next.has(v.videoId)) next.delete(v.videoId);
+                                                                        else next.add(v.videoId);
+                                                                        return next;
+                                                                    })}
+                                                                />
+                                                                <span className="yt-pick-index">{realIdx + 1}</span>
+                                                                <img
+                                                                    src={v.thumbnailUrl || getYouTubeThumbnailUrl(v.videoId, 'mqdefault')}
+                                                                    alt=""
+                                                                    className="yt-pick-thumb"
+                                                                    loading="lazy"
+                                                                    decoding="async"
+                                                                />
+                                                                <span className="yt-pick-title">{v.title}</span>
+                                                                {durLabel && <span className="yt-pick-duration">{durLabel}</span>}
+                                                            </label>
+                                                        );
+                                                    })
+                                                )}
+                                            </div>
+
+                                            <div className="yt-playlist-picker-footer">
+                                                <button
+                                                    type="button"
+                                                    className="yt-subtle-btn"
+                                                    onClick={() => {
+                                                        setFetchedPlaylist(null);
+                                                        setSelectedPlaylistIds(new Set());
+                                                        setPlaylistSearch('');
+                                                        lastAutoFetchedRef.current = '';
+                                                    }}
+                                                >
+                                                    Cancel
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    className="yt-playlist-confirm-btn"
+                                                    disabled={selectedPlaylistIds.size === 0}
+                                                    onClick={handleConfirmAddPlaylistVideos}
+                                                >
+                                                    <i className="fas fa-check"></i> Add {selectedPlaylistIds.size} Selected {selectedPlaylistIds.size === 1 ? 'Video' : 'Videos'}
+                                                </button>
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
+                            </section>
+
                             {/* Main Course Direct Videos */}
                             {showRootSection && (
                                 <section

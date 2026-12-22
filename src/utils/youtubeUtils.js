@@ -2,6 +2,85 @@
 // Zero DOM mutations; pure helpers + optional oEmbed metadata fetch.
 
 const VIDEO_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
+const PLAYLIST_ID_REGEX = /^(PL|UU|OLAK5uy_|FL|RD|EL)[a-zA-Z0-9_-]{8,}$/;
+
+/**
+ * Extracts a YouTube playlist ID from a playlist URL, watch URL with `?list=...`,
+ * youtu.be link with `?list=...`, or a raw playlist ID.
+ * Rejects private `WL` (Watch Later) and `LL` (Liked Videos).
+ * @param {string} input
+ * @returns {string|null}
+ */
+export function extractYouTubePlaylistId(input) {
+    if (!input || typeof input !== 'string') return null;
+    const raw = input.trim();
+    if (!raw) return null;
+
+    if (PLAYLIST_ID_REGEX.test(raw)) {
+        return raw;
+    }
+
+    let candidate = raw;
+    if (!/^https?:\/\//i.test(candidate)) {
+        if (/^(www\.|m\.|music\.)?(youtube\.com|youtube-nocookie\.com|youtu\.be)\//i.test(candidate)) {
+            candidate = `https://${candidate}`;
+        } else {
+            return null;
+        }
+    }
+
+    let parsed;
+    try {
+        parsed = new URL(candidate);
+    } catch {
+        return null;
+    }
+
+    const hostname = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    const isYt =
+        hostname === 'youtube.com' ||
+        hostname === 'm.youtube.com' ||
+        hostname === 'music.youtube.com' ||
+        hostname === 'youtube-nocookie.com' ||
+        hostname === 'youtu.be';
+    if (!isYt) return null;
+
+    const listParam = (parsed.searchParams.get('list') || '').trim();
+    if (!listParam) return null;
+    if (listParam === 'WL' || listParam === 'LL') return null;
+    if (/^[a-zA-Z0-9_-]{10,64}$/.test(listParam)) {
+        return listParam;
+    }
+    return null;
+}
+
+/**
+ * Fetches full playlist metadata and video list via `/api/youtube/playlist`
+ * (works on both local Vite/Tailscale server and Vercel serverless deployment).
+ * @param {string} urlOrPlaylistId
+ * @returns {Promise<{ playlistId: string, title: string, author: string, totalVideos: number, videos: Array<{ videoId: string, title: string, duration: number, thumbnailUrl: string }> }>}
+ */
+export async function fetchYouTubePlaylist(urlOrPlaylistId) {
+    const playlistId = extractYouTubePlaylistId(urlOrPlaylistId);
+    if (!playlistId) {
+        throw new Error('Could not detect a valid public YouTube playlist ID. Paste a link containing ?list=PL...');
+    }
+
+    const res = await fetch('/api/youtube/playlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ playlistId })
+    });
+
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || `Failed to fetch playlist (HTTP ${res.status}). Make sure it is Public or Unlisted.`);
+    }
+    if (!data || !Array.isArray(data.videos) || data.videos.length === 0) {
+        throw new Error('No videos found in this playlist.');
+    }
+    return data;
+}
 
 /**
  * Generates a short random suffix for stable unique IDs.
