@@ -6461,6 +6461,8 @@ select option, select optgroup {
 #lecture-menu {
     width: 360px;
     max-width: 92vw;
+    min-height: 0;
+    height: 100%;
     box-sizing: border-box;
     background: linear-gradient(180deg, rgba(15, 19, 28, 0.98) 0%, rgba(11, 14, 21, 0.99) 100%);
     border-right: 1px solid rgba(255, 255, 255, 0.08);
@@ -6566,18 +6568,30 @@ select option, select optgroup {
 }
 
 #chapter-list {
-    padding: 10px 10px 24px;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+    padding: 10px 10px 28px;
     display: flex;
     flex-direction: column;
     gap: 8px;
     box-sizing: border-box;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
 }
-#chapter-list::-webkit-scrollbar { width: 5px; }
-#chapter-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+#chapter-list::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
 
 #chapter-list .chapter {
+    flex: 0 0 auto;
+    flex-shrink: 0;
     background: rgba(255, 255, 255, 0.025);
     border: 1px solid rgba(255, 255, 255, 0.07);
     border-radius: 12px;
@@ -6653,6 +6667,8 @@ select option, select optgroup {
 
 #chapter-list .lecture-list li {
     position: relative;
+    flex: 0 0 auto;
+    flex-shrink: 0;
     display: flex;
     align-items: flex-start;
     justify-content: flex-start;
@@ -7169,19 +7185,29 @@ select option, select optgroup {
 
 #doubts-playlist-list {
     flex: 1 1 auto;
+    min-height: 0;
     overflow-y: auto;
-    padding: 8px;
+    overflow-x: hidden;
+    -webkit-overflow-scrolling: touch;
+    touch-action: pan-y;
+    overscroll-behavior-y: contain;
+    padding: 8px 8px 20px;
     display: flex;
     flex-direction: column;
     gap: 6px;
-    scrollbar-width: thin;
-    scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+    scrollbar-width: none !important;
+    -ms-overflow-style: none !important;
 }
-#doubts-playlist-list::-webkit-scrollbar { width: 5px; }
-#doubts-playlist-list::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+#doubts-playlist-list::-webkit-scrollbar {
+    display: none !important;
+    width: 0 !important;
+    height: 0 !important;
+}
 
 .doubts-playlist-item {
     width: 100%;
+    flex: 0 0 auto;
+    flex-shrink: 0;
     text-align: left;
     display: flex;
     align-items: center;
