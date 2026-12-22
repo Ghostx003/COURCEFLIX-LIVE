@@ -1,11 +1,11 @@
 // Shared YouTube Playlist Fetcher (used by BOTH Vercel serverless API and local Vite Tailscale plugin).
-// Zero external dependencies. Extracts playlist title, channel author, and every video's
-// videoId, title, durationSeconds, and thumbnail URL (including pagination up to 500 videos).
+// Zero external dependencies. Supports BOTH YouTube's modern `lockupViewModel` /
+// `continuationItemViewModel` format AND legacy `playlistVideoRenderer` / `continuationItemRenderer`.
 
 const PLAYLIST_ID_RE = /^[a-zA-Z0-9_-]{10,64}$/;
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
 const MAX_PLAYLIST_VIDEOS = 500;
-const MAX_PAGES = 6;
+const MAX_PAGES = 8;
 
 const DEFAULT_HEADERS = {
     'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -16,6 +16,7 @@ const DEFAULT_HEADERS = {
 function extractText(obj) {
     if (!obj) return '';
     if (typeof obj === 'string') return obj;
+    if (typeof obj.content === 'string') return obj.content;
     if (typeof obj.simpleText === 'string') return obj.simpleText;
     if (Array.isArray(obj.runs)) {
         return obj.runs.map(r => (r && typeof r.text === 'string' ? r.text : '')).join('');
@@ -25,11 +26,12 @@ function extractText(obj) {
 
 function parseLengthTextToSeconds(text) {
     if (!text) return 0;
-    const parts = String(text).trim().split(':').map(n => parseInt(n, 10));
+    const match = String(text).trim().match(/^(?:\d+:)?\d{1,2}:\d{2}$/);
+    if (!match) return 0;
+    const parts = match[0].split(':').map(n => parseInt(n, 10));
     if (parts.some(n => !Number.isFinite(n) || n < 0)) return 0;
     if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
     if (parts.length === 2) return parts[0] * 60 + parts[1];
-    if (parts.length === 1) return parts[0];
     return 0;
 }
 
@@ -72,36 +74,83 @@ function extractBalancedJson(html, marker) {
     return null;
 }
 
+function parseLockupViewModel(lvm) {
+    const vid = lvm?.contentId;
+    if (!vid || !VIDEO_ID_RE.test(vid)) return null;
+
+    let title = extractText(lvm?.metadata?.lockupMetadataViewModel?.title).trim();
+    if (!title) {
+        title = String(lvm?.rendererContext?.accessibilityContext?.label || '').trim();
+    }
+    if (!title) {
+        title = `YouTube Video (${vid})`;
+    }
+
+    let duration = 0;
+    const overlays = lvm?.contentImage?.thumbnailViewModel?.overlays;
+    if (Array.isArray(overlays)) {
+        for (const ov of overlays) {
+            const badges = ov?.thumbnailBottomOverlayViewModel?.badges;
+            if (!Array.isArray(badges)) continue;
+            for (const b of badges) {
+                const txt = b?.thumbnailBadgeViewModel?.text;
+                const secs = parseLengthTextToSeconds(txt);
+                if (secs > 0) {
+                    duration = secs;
+                    break;
+                }
+            }
+            if (duration > 0) break;
+        }
+    }
+
+    const sources = lvm?.contentImage?.thumbnailViewModel?.image?.sources;
+    const thumbnailUrl = (Array.isArray(sources) && sources.length > 0)
+        ? (sources[sources.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`)
+        : `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+
+    return { videoId: vid, title, duration, thumbnailUrl };
+}
+
+function parsePlaylistVideoRenderer(renderer) {
+    const vid = renderer?.videoId;
+    if (!vid || !VIDEO_ID_RE.test(vid)) return null;
+    const title = extractText(renderer.title).trim() || `YouTube Video (${vid})`;
+    const duration = parseInt(renderer.lengthSeconds || '0', 10)
+        || parseLengthTextToSeconds(extractText(renderer.lengthText))
+        || 0;
+    const thumbs = renderer.thumbnail?.thumbnails;
+    const thumbnailUrl = (Array.isArray(thumbs) && thumbs.length > 0)
+        ? (thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`)
+        : `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+    return { videoId: vid, title, duration, thumbnailUrl };
+}
+
 function findPlaylistContentsAndToken(contents, outVideos, seenIds) {
     let continuationToken = null;
     if (!Array.isArray(contents)) return continuationToken;
 
     for (const item of contents) {
         if (!item || typeof item !== 'object') continue;
-        const renderer = item.playlistVideoRenderer;
-        if (renderer && renderer.videoId && VIDEO_ID_RE.test(renderer.videoId)) {
-            const vid = renderer.videoId;
-            if (!seenIds.has(vid) && outVideos.length < MAX_PLAYLIST_VIDEOS) {
-                seenIds.add(vid);
-                const title = extractText(renderer.title).trim() || `YouTube Video (${vid})`;
-                const durationSeconds = parseInt(renderer.lengthSeconds || '0', 10)
-                    || parseLengthTextToSeconds(extractText(renderer.lengthText))
-                    || 0;
-                const thumbs = renderer.thumbnail?.thumbnails;
-                const thumbnailUrl = (Array.isArray(thumbs) && thumbs.length > 0)
-                    ? (thumbs[thumbs.length - 1]?.url || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`)
-                    : `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
 
-                outVideos.push({
-                    videoId: vid,
-                    title,
-                    duration: durationSeconds,
-                    thumbnailUrl
-                });
+        let parsed = null;
+        if (item.lockupViewModel) {
+            parsed = parseLockupViewModel(item.lockupViewModel);
+        } else if (item.playlistVideoRenderer) {
+            parsed = parsePlaylistVideoRenderer(item.playlistVideoRenderer);
+        }
+
+        if (parsed) {
+            if (!seenIds.has(parsed.videoId) && outVideos.length < MAX_PLAYLIST_VIDEOS) {
+                seenIds.add(parsed.videoId);
+                outVideos.push(parsed);
             }
             continue;
         }
-        const contToken = item.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
+
+        const contToken =
+            item.continuationItemViewModel?.continuationCommand?.innertubeCommand?.continuationCommand?.token
+            || item.continuationItemRenderer?.continuationEndpoint?.continuationCommand?.token;
         if (contToken && !continuationToken) {
             continuationToken = contToken;
         }
@@ -121,6 +170,10 @@ function findInitialVideoListContents(data) {
             for (const entry of list) {
                 const pList = entry?.playlistVideoListRenderer?.contents;
                 if (Array.isArray(pList)) return pList;
+            }
+            // Modern YouTube format puts lockupViewModel items directly in itemSectionRenderer.contents
+            if (list.some(item => item && (item.lockupViewModel || item.playlistVideoRenderer))) {
+                return list;
             }
         }
     }
@@ -193,29 +246,12 @@ export async function fetchYouTubePlaylistData(rawPlaylistId) {
         continuationToken = findPlaylistContentsAndToken(firstContents, videos, seenIds);
     }
 
-    // Fallback regex scan if YouTube returned a different shell structure
-    if (videos.length === 0) {
-        const idMatches = html.matchAll(/"videoId":"([a-zA-Z0-9_-]{11})"/g);
-        for (const m of idMatches) {
-            const vid = m[1];
-            if (!seenIds.has(vid) && videos.length < MAX_PLAYLIST_VIDEOS) {
-                seenIds.add(vid);
-                videos.push({
-                    videoId: vid,
-                    title: `YouTube Video (${vid})`,
-                    duration: 0,
-                    thumbnailUrl: `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`
-                });
-            }
-        }
-    }
-
     // Paginate remaining videos if playlist has 100+ items
     if (continuationToken && videos.length < MAX_PLAYLIST_VIDEOS) {
         const keyMatch = html.match(/"INNERTUBE_API_KEY":"([^"]+)"/);
         const verMatch = html.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/);
         const apiKey = keyMatch ? keyMatch[1] : null;
-        const clientVersion = verMatch ? verMatch[1] : '2.20240501.00.00';
+        const clientVersion = verMatch ? verMatch[1] : '2.20261221.00.00';
 
         let page = 1;
         while (apiKey && continuationToken && page < MAX_PAGES && videos.length < MAX_PLAYLIST_VIDEOS) {

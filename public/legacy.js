@@ -3394,10 +3394,10 @@ window.initCourseFlix = async function() {
             updateMenuProgress(subfolder);
             renderChapterList(chaptersToDisplay, lectureIdToPlay);
 
-            // Auto-backfill real durations for any YouTube video currently showing 0:00
-            if (isYouTubeCourse && window.__youtubeUtils && typeof window.__youtubeUtils.fetchYouTubeDurations === 'function') {
+            // Auto-backfill real durations for any YouTube video currently showing 0:00 (including mixed subcourses!)
+            if (window.__youtubeUtils && typeof window.__youtubeUtils.fetchYouTubeDurations === 'function') {
                 const missingVids = (currentCourse.lectures || [])
-                    .filter(l => (!l.duration || l.duration <= 0) && l.videoId)
+                    .filter(l => (isYouTubeCourse || l.isYouTube) && (!l.duration || l.duration <= 0) && l.videoId)
                     .map(l => l.videoId);
                 if (missingVids.length > 0 && !currentCourse._ytHydratingDurations) {
                     const targetCourse = currentCourse;

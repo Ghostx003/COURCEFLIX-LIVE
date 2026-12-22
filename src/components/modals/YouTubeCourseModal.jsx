@@ -74,6 +74,7 @@ export default function YouTubeCourseModal() {
     const [isOpen, setIsOpen] = useState(false);
     const [mode, setMode] = useState('create'); // 'create' | 'edit'
     const [editingCourse, setEditingCourse] = useState(null);
+    const [parentContext, setParentContext] = useState(null); // { courseId, subPath, displayLabel } when creating inside a subcourse
     const [returnToManage, setReturnToManage] = useState(false);
 
     const [title, setTitle] = useState('');
@@ -118,6 +119,7 @@ export default function YouTubeCourseModal() {
 
     const resetState = useCallback(() => {
         setEditingCourse(null);
+        setParentContext(null);
         setTitle('');
         setFacultyName('');
         setIsSplitView(true);
@@ -148,11 +150,29 @@ export default function YouTubeCourseModal() {
     }, []);
 
     useEffect(() => {
-        const handleOpenCreator = () => {
+        const handleOpenCreator = async (e) => {
             const manageModal = document.getElementById('modal-overlay');
             const wasManageOpen = manageModal && !manageModal.classList.contains('hidden');
             if (manageModal) manageModal.classList.add('hidden');
             resetState();
+
+            const rawParentId = e?.detail?.parentCourseId;
+            const rawParentSub = e?.detail?.parentSubPath || '';
+            if (rawParentId) {
+                let parentCourse = await getCourse(rawParentId);
+                if (!parentCourse && Array.isArray(window.courses)) {
+                    parentCourse = window.courses.find(c => String(c.id) === String(rawParentId));
+                }
+                if (parentCourse) {
+                    const subLabel = rawParentSub ? ` › ${rawParentSub.split('/').pop()}` : '';
+                    setParentContext({
+                        courseId: parentCourse.id,
+                        subPath: String(rawParentSub).replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''),
+                        displayLabel: `${parentCourse.title}${subLabel}`
+                    });
+                }
+            }
+
             setMode('create');
             setReturnToManage(!!wasManageOpen);
             setIsOpen(true);
@@ -580,10 +600,112 @@ export default function YouTubeCourseModal() {
             setTitleError('Please enter a course title before saving.');
             return;
         }
+        if (ytVideos.length === 0) {
+            setTitleError('Please add at least 1 video before saving (empty courses cannot be saved).');
+            return;
+        }
         setTitleError('');
         setIsSaving(true);
 
         try {
+            // If created INSIDE an existing course / sub-course, merge as a subfolder inside that parent!
+            if (mode === 'create' && parentContext && parentContext.courseId !== undefined) {
+                let parentCourse = await getCourse(parentContext.courseId);
+                if (!parentCourse && Array.isArray(window.courses)) {
+                    parentCourse = window.courses.find(c => String(c.id) === String(parentContext.courseId));
+                }
+                if (!parentCourse) {
+                    showToast('Parent course not found.', true);
+                    setIsSaving(false);
+                    return;
+                }
+
+                const cleanBase = (parentContext.subPath || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+                const subRootPath = cleanBase ? `${cleanBase}/${trimmedTitle}` : trimmedTitle;
+                const folderNameById = new Map(ytFolders.map(f => [f.id, (f.name || '').trim() || 'Untitled Folder']));
+
+                const existingIds = new Set((parentCourse.lectures || []).map(l => String(l.id)));
+                const newLectures = ytVideos.map((v, idx) => {
+                    const folderName = v.folderId ? folderNameById.get(v.folderId) : null;
+                    const chapterName = folderName ? `${subRootPath}/${folderName}` : subRootPath;
+                    let id = v.id || `yt_${v.videoId}`;
+                    let counter = 1;
+                    while (existingIds.has(String(id))) {
+                        id = `yt_${v.videoId}_${Date.now()}_${counter++}`;
+                    }
+                    existingIds.add(String(id));
+                    const displayName = (v.displayName || v.title || '').trim() || `YouTube Video (${v.videoId})`;
+                    return {
+                        id,
+                        videoId: v.videoId,
+                        url: v.url || `https://www.youtube.com/watch?v=${v.videoId}`,
+                        customUrl: v.customUrl || `https://www.youtube.com/embed/${v.videoId}`,
+                        displayName,
+                        title: displayName,
+                        name: displayName,
+                        chapter: chapterName,
+                        duration: Number(v.duration) > 0 ? Number(v.duration) : 0,
+                        thumbnail: v.thumbnail || getYouTubeThumbnailUrl(v.videoId, 'hqdefault'),
+                        isYouTube: true,
+                        customTitle: !!v.customTitle,
+                        order: (parentCourse.lectures || []).length + idx
+                    };
+                });
+
+                parentCourse.lectures = [...(parentCourse.lectures || []), ...newLectures];
+                parentCourse.chapters = Array.isArray(parentCourse.chapters) ? [...parentCourse.chapters] : [];
+
+                const chapterMap = new Map(parentCourse.chapters.map(ch => [ch.name, ch]));
+                for (const lec of newLectures) {
+                    let ch = chapterMap.get(lec.chapter);
+                    if (!ch) {
+                        ch = { name: lec.chapter, lectures: [] };
+                        parentCourse.chapters.push(ch);
+                        chapterMap.set(lec.chapter, ch);
+                    }
+                    ch.lectures = [...(ch.lectures || []), lec];
+                }
+
+                parentCourse.subCourseData = parentCourse.subCourseData || {};
+                parentCourse.subCourseData[subRootPath] = {
+                    ...(parentCourse.subCourseData[subRootPath] || {}),
+                    facultyName: facultyName.trim() || 'YouTube',
+                    isYouTubeSubcourse: true,
+                    isSplitView: ytFolders.length > 0,
+                    thumbnail: newLectures[0]?.thumbnail || undefined
+                };
+                if (cleanBase) {
+                    parentCourse.subCourseData[cleanBase] = {
+                        ...(parentCourse.subCourseData[cleanBase] || {}),
+                        isSplitView: true
+                    };
+                } else {
+                    parentCourse.isSplitView = true;
+                }
+
+                parentCourse.videoCount = parentCourse.lectures.length;
+                parentCourse.totalDuration = parentCourse.lectures.reduce((sum, l) => sum + (Number(l.duration) || 0), 0);
+                delete parentCourse.stats;
+                delete parentCourse.subCourseStats;
+                invalidateCourseProgressCache(parentCourse.id);
+                calculateCourseProgress(parentCourse, true);
+
+                await saveCourse(parentCourse);
+
+                if (typeof window !== 'undefined') {
+                    if (Array.isArray(window.courses)) {
+                        const idx = window.courses.findIndex(c => String(c.id) === String(parentCourse.id));
+                        if (idx !== -1) window.courses[idx] = parentCourse;
+                    }
+                    window.dispatchEvent(new CustomEvent('courseflix:courses-loaded', { detail: window.courses || [parentCourse] }));
+                    window.dispatchEvent(new CustomEvent('courseflix:data-updated', { detail: { courseId: parentCourse.id } }));
+                }
+
+                showToast(`Added "${trimmedTitle}" (${newLectures.length} videos) inside ${parentContext.displayLabel}!`, false);
+                closeModal(false);
+                return;
+            }
+
             const currentCourses = await getCourses();
             const coursePayload = buildYouTubeCoursePayload({
                 existingCourse: mode === 'edit' ? editingCourse : null,
@@ -778,7 +900,11 @@ export default function YouTubeCourseModal() {
                         </div>
                         <div>
                             <h2 id="yt-modal-heading">
-                                {mode === 'edit' ? 'Edit YouTube Course' : 'YouTube Course Studio'}
+                                {mode === 'edit'
+                                    ? 'Edit YouTube Course'
+                                    : parentContext
+                                        ? `Add YouTube Sub-Course in "${parentContext.displayLabel}"`
+                                        : 'YouTube Course Studio'}
                             </h2>
                             <p className="yt-modal-subtitle">
                                 Build your course with unlimited links, folders, drag-and-drop sorting, and persistent editing.

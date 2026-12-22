@@ -210,7 +210,15 @@ export default function ModalOverlayModal() {
                 className="secondary-btn"
                 onClick={(e) => {
                     e.preventDefault();
-                    window.dispatchEvent(new CustomEvent('open-youtube-course-creator'));
+                    const subContainer = document.getElementById('add-subcourse-container');
+                    const isInsideSub = subContainer && subContainer.style.display !== 'none' && subContainer.dataset.courseId;
+                    const detail = isInsideSub
+                        ? {
+                            parentCourseId: subContainer.dataset.courseId,
+                            parentSubPath: subContainer.dataset.subPath || ''
+                        }
+                        : undefined;
+                    window.dispatchEvent(new CustomEvent('open-youtube-course-creator', { detail }));
                 }}
                 style={{ borderColor: 'rgba(239, 68, 68, 0.45)', color: '#f87171' }}
             >
