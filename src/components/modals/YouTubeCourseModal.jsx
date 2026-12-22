@@ -264,6 +264,7 @@ export default function YouTubeCourseModal() {
             setSelectedPlaylistIds(new Set(data.videos.map(v => v.videoId)));
             setPlaylistSearch('');
             setPlaylistCustomPrefix('');
+            setTitleError('');
             showToast(`Found ${data.videos.length} videos in "${data.title}"`, false);
             return true;
         } catch (err) {
@@ -286,16 +287,16 @@ export default function YouTubeCourseModal() {
         }
     };
 
-    const handleConfirmAddPlaylistVideos = () => {
-        if (!fetchedPlaylist || selectedPlaylistIds.size === 0) return;
+    const buildPendingPlaylistItems = useCallback((existingList = []) => {
+        if (!fetchedPlaylist || selectedPlaylistIds.size === 0) return [];
         const chosen = fetchedPlaylist.videos.filter(v => selectedPlaylistIds.has(v.videoId));
-        if (chosen.length === 0) return;
+        if (chosen.length === 0) return [];
 
         const targetFolder = playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId;
-        const existingIds = new Set(ytVideos.map(v => v.id));
+        const existingIds = new Set(existingList.map(v => v.id));
         const customPrefix = playlistCustomPrefix.trim();
 
-        const addedItems = chosen.map((v, idx) => {
+        return chosen.map((v, idx) => {
             const resolvedTitle = customPrefix ? `${customPrefix} ${idx + 1}` : v.title;
             const item = createYouTubeVideoItem(v.videoId, {
                 title: resolvedTitle,
@@ -307,17 +308,25 @@ export default function YouTubeCourseModal() {
             existingIds.add(item.id);
             return item;
         });
+    }, [fetchedPlaylist, selectedPlaylistIds, playlistTargetFolderId, playlistCustomPrefix]);
+
+    const handleConfirmAddPlaylistVideos = () => {
+        const addedItems = buildPendingPlaylistItems(ytVideos);
+        if (addedItems.length === 0) return;
+
+        const targetFolder = playlistTargetFolderId === '__root__' ? null : playlistTargetFolderId;
+        const customPrefix = playlistCustomPrefix.trim();
 
         setYtVideos(prev => [...prev, ...addedItems]);
         if (targetFolder) {
             setCollapsedFolders(prev => ({ ...prev, [targetFolder]: false }));
         }
         // Auto-fill course title & faculty if blank
-        if (!title.trim() && (customPrefix || fetchedPlaylist.title)) {
+        if (!title.trim() && (customPrefix || fetchedPlaylist?.title)) {
             setTitle(customPrefix || fetchedPlaylist.title);
             setTitleError('');
         }
-        if (!facultyName.trim() && fetchedPlaylist.author) {
+        if (!facultyName.trim() && fetchedPlaylist?.author) {
             setFacultyName(fetchedPlaylist.author);
         }
         setIsDirty(true);
@@ -610,15 +619,24 @@ export default function YouTubeCourseModal() {
     };
 
     const handleSave = async () => {
-        const trimmedTitle = title.trim();
-        if (!trimmedTitle) {
+        // Automatically include any currently checked videos from the Playlist Video Selector
+        // so users can click Save Course directly without having to press a separate Add button!
+        const pendingPlaylistItems = buildPendingPlaylistItems(ytVideos);
+        const effectiveVideos = pendingPlaylistItems.length > 0
+            ? [...ytVideos, ...pendingPlaylistItems]
+            : ytVideos;
+        const effectiveTitle = title.trim() || playlistCustomPrefix.trim() || fetchedPlaylist?.title || '';
+        const effectiveFaculty = facultyName.trim() || fetchedPlaylist?.author || '';
+
+        if (!effectiveTitle) {
             setTitleError('Please enter a course title before saving.');
             return;
         }
-        if (ytVideos.length === 0) {
+        if (effectiveVideos.length === 0) {
             setTitleError('Please add at least 1 video before saving (empty courses cannot be saved).');
             return;
         }
+        const trimmedTitle = effectiveTitle;
         setTitleError('');
         setIsSaving(true);
 
@@ -640,7 +658,7 @@ export default function YouTubeCourseModal() {
                 const folderNameById = new Map(ytFolders.map(f => [f.id, (f.name || '').trim() || 'Untitled Folder']));
 
                 const existingIds = new Set((parentCourse.lectures || []).map(l => String(l.id)));
-                const newLectures = ytVideos.map((v, idx) => {
+                const newLectures = effectiveVideos.map((v, idx) => {
                     const folderName = v.folderId ? folderNameById.get(v.folderId) : null;
                     const chapterName = folderName ? `${subRootPath}/${folderName}` : subRootPath;
                     let id = v.id || `yt_${v.videoId}`;
@@ -684,7 +702,7 @@ export default function YouTubeCourseModal() {
                 parentCourse.subCourseData = parentCourse.subCourseData || {};
                 parentCourse.subCourseData[subRootPath] = {
                     ...(parentCourse.subCourseData[subRootPath] || {}),
-                    facultyName: facultyName.trim() || 'YouTube',
+                    facultyName: effectiveFaculty || 'YouTube',
                     isYouTubeSubcourse: true,
                     isSplitView: ytFolders.length > 0,
                     thumbnail: newLectures[0]?.thumbnail || undefined
@@ -725,10 +743,10 @@ export default function YouTubeCourseModal() {
             const coursePayload = buildYouTubeCoursePayload({
                 existingCourse: mode === 'edit' ? editingCourse : null,
                 title: trimmedTitle,
-                facultyName,
+                facultyName: effectiveFaculty,
                 isSplitView,
                 ytFolders,
-                ytVideos,
+                ytVideos: effectiveVideos,
                 defaultOrder: (currentCourses || []).length
             });
 
@@ -882,7 +900,9 @@ export default function YouTubeCourseModal() {
     if (!isOpen) return null;
 
     const rootVideos = getVideosForFolder(null);
+    const pendingSelectedCount = fetchedPlaylist ? selectedPlaylistIds.size : 0;
     const totalVideos = ytVideos.length;
+    const effectiveTotalVideos = totalVideos + pendingSelectedCount;
     const totalFolders = ytFolders.length;
     const completedCount = (mode === 'edit' && editingCourse)
         ? ytVideos.filter(v => !!getLectureProgress(editingCourse.id, v.id)?.completed).length
@@ -928,7 +948,7 @@ export default function YouTubeCourseModal() {
                     </div>
                     <div className="yt-header-right">
                         <span className="yt-header-stats-pill">
-                            <span><i className="fas fa-video" style={{ marginRight: '5px', color: '#f87171' }}></i>{totalVideos} videos</span>
+                            <span><i className="fas fa-video" style={{ marginRight: '5px', color: '#f87171' }}></i>{effectiveTotalVideos} videos</span>
                             <span style={{ opacity: 0.4 }}>•</span>
                             <span><i className="fas fa-folder" style={{ marginRight: '5px', color: '#34d399' }}></i>{totalFolders} folders</span>
                             {completedCount > 0 && (
@@ -1028,7 +1048,7 @@ export default function YouTubeCourseModal() {
                                     >
                                         <i className="fas fa-th-list" style={{ color: '#94a3b8' }}></i>
                                         <span className="yt-nav-item-label">All Sections</span>
-                                        <span className="yt-nav-count">{totalVideos}</span>
+                                        <span className="yt-nav-count">{effectiveTotalVideos}</span>
                                     </button>
 
                                     <button
@@ -1666,7 +1686,11 @@ export default function YouTubeCourseModal() {
                 <div className="yt-modal-footer">
                     <div className="yt-footer-stats">
                         <i className="fab fa-youtube" style={{ color: '#ef4444' }}></i>
-                        <span>{totalVideos} {totalVideos === 1 ? 'video' : 'videos'} &bull; {totalFolders} {totalFolders === 1 ? 'folder' : 'folders'}</span>
+                        <span>
+                            {effectiveTotalVideos} {effectiveTotalVideos === 1 ? 'video' : 'videos'}
+                            {pendingSelectedCount > 0 ? ` (${pendingSelectedCount} selected)` : ''}
+                            {' '}&bull; {totalFolders} {totalFolders === 1 ? 'folder' : 'folders'}
+                        </span>
                     </div>
                     <div className="yt-footer-actions">
                         <button type="button" className="yt-btn-cancel" onClick={handleCancel} disabled={isSaving}>
@@ -1676,7 +1700,7 @@ export default function YouTubeCourseModal() {
                             {isSaving ? (
                                 <><i className="fas fa-spinner fa-spin"></i> Saving...</>
                             ) : (
-                                <><i className="fas fa-save"></i> {mode === 'edit' ? 'Save Changes' : 'Save Course'}</>
+                                <><i className="fas fa-save"></i> {mode === 'edit' ? 'Save Changes' : (effectiveTotalVideos > 0 ? `Save Course (${effectiveTotalVideos})` : 'Save Course')}</>
                             )}
                         </button>
                     </div>
