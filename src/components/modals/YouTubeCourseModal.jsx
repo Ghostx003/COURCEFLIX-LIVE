@@ -451,6 +451,21 @@ export default function YouTubeCourseModal() {
         setIsDirty(true);
     };
 
+    const handleReverseVideos = useCallback((targetFolderId = null) => {
+        setYtVideos(prev => {
+            const matches = prev.filter(v => (targetFolderId ? v.folderId === targetFolderId : !v.folderId));
+            if (matches.length < 2) return prev;
+            const reversed = [...matches].reverse();
+            let ptr = 0;
+            return prev.map(v => {
+                const isTarget = targetFolderId ? v.folderId === targetFolderId : !v.folderId;
+                return isTarget ? reversed[ptr++] : v;
+            });
+        });
+        setIsDirty(true);
+        showToast('Playlist order reversed!', false);
+    }, []);
+
     const handleRemoveVideo = (videoItemId) => {
         setYtVideos(prev => prev.filter(v => v.id !== videoItemId));
         setIsDirty(true);
@@ -1286,6 +1301,17 @@ export default function YouTubeCourseModal() {
                                                 >
                                                     Invert
                                                 </button>
+                                                <button
+                                                    type="button"
+                                                    className="yt-subtle-btn"
+                                                    title="Reverse the order of fetched playlist videos"
+                                                    onClick={() => {
+                                                        setFetchedPlaylist(prev => prev ? { ...prev, videos: [...prev.videos].reverse() } : prev);
+                                                        showToast('Playlist order reversed!', false);
+                                                    }}
+                                                >
+                                                    <i className="fas fa-arrow-down-up-across-line"></i> Reverse Order
+                                                </button>
                                             </div>
 
                                             <div className="yt-playlist-prefix-row">
@@ -1428,6 +1454,16 @@ export default function YouTubeCourseModal() {
                                         <span className="yt-count-badge" style={{ marginLeft: 'auto' }}>
                                             {rootVideos.length} {rootVideos.length === 1 ? 'video' : 'videos'}
                                         </span>
+                                        {rootVideos.length >= 2 && (
+                                            <button
+                                                type="button"
+                                                className="yt-subtle-btn"
+                                                title="Reverse video order in Main Course"
+                                                onClick={() => handleReverseVideos(null)}
+                                            >
+                                                <i className="fas fa-exchange-alt" style={{ transform: 'rotate(90deg)' }}></i> Reverse
+                                            </button>
+                                        )}
                                     </div>
                                     <div className="yt-section-body">
                                         <AddVideoBar
