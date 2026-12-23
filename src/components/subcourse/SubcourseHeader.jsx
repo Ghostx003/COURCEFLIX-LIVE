@@ -43,7 +43,7 @@ export default function SubcourseHeader({
                 {backText}
             </a>
             <h2 id="subcourse-parent-title" style={{ marginLeft: '1rem', fontSize: '1.25rem' }}>
-                {titleDisplay} (Folders)
+                {titleDisplay ? `${titleDisplay} (Folders)` : (course ? '(Folders)' : 'Loading...')}
             </h2>
         </div>
     );

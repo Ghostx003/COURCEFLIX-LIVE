@@ -183,6 +183,24 @@ export function RouterProvider({ children }) {
             resolvedParams = { ...parsed.params, ...newParams };
         }
 
+        // Preserve route params if a legacy caller invokes switchView('subcourse-view', false)
+        // or switchView('dpp-view', false) without passing the courseId/path explicitly.
+        if (resolvedView === 'subcourse-view' && !resolvedParams.courseId) {
+            const fromHash = typeof window !== 'undefined' ? parseLocation(window.location.hash) : null;
+            if (fromHash?.view === 'subcourse-view' && fromHash.params?.courseId) {
+                resolvedParams = { ...fromHash.params, ...resolvedParams };
+            } else if (currentView === 'subcourse-view' && params?.courseId) {
+                resolvedParams = { ...params, ...resolvedParams };
+            }
+        } else if (resolvedView === 'dpp-view' && !resolvedParams.courseId) {
+            const fromHash = typeof window !== 'undefined' ? parseLocation(window.location.hash) : null;
+            if (fromHash?.view === 'dpp-view' && fromHash.params?.courseId) {
+                resolvedParams = { ...fromHash.params, ...resolvedParams };
+            } else if (currentView === 'dpp-view' && params?.courseId) {
+                resolvedParams = { ...params, ...resolvedParams };
+            }
+        }
+
         const prevView = currentView;
         if (prevView !== resolvedView && prevView !== 'player-view') {
             historyStack.current.push({ view: prevView, params });

@@ -13081,7 +13081,10 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
             }
 
             if (typeof switchView === 'function') {
-                switchView(initialTargetView, false);
+                const targetArg = (initialTargetView === 'subcourse-view' && initialHash.startsWith('subcourse/'))
+                    ? `#${initialHash}`
+                    : initialTargetView;
+                switchView(targetArg, false);
             }
 
             // Frame-0 instant playlist restore BEFORE opening IndexedDB (zero blank flash on F5!)
@@ -13343,7 +13346,7 @@ const finishDate = new Date(Date.now() + (daysRequired * 24 * 60 * 60 * 1000));
 
                 if (isDirectSubcourseIdRoute) {
                     if (typeof switchView === 'function') {
-                        switchView('subcourse-view', false);
+                        switchView(`#${decodedHash}`, false);
                     }
                     return;
                 }
