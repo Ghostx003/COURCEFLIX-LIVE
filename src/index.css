@@ -6458,8 +6458,11 @@ select option, select optgroup {
 /* ============================================================================
    Modern Unified Playlist System (Player, Subfolder, YouTube, Goals, Master)
    ============================================================================ */
+#player-view {
+    --lecture-menu-width: min(360px, 92vw);
+}
 #lecture-menu {
-    width: 360px;
+    width: var(--lecture-menu-width);
     max-width: 92vw;
     min-height: 0;
     height: 100%;
@@ -6471,7 +6474,13 @@ select option, select optgroup {
     -webkit-backdrop-filter: blur(18px);
 }
 #lecture-menu.hidden {
-    margin-left: -360px;
+    margin-left: calc(-1 * var(--lecture-menu-width));
+}
+#sidebar-toggle-btn {
+    left: var(--lecture-menu-width);
+}
+#sidebar-toggle-btn.collapsed {
+    left: 0;
 }
 
 #lecture-menu .menu-header {
@@ -6855,11 +6864,14 @@ select option, select optgroup {
 
 /* Sleeker mobile/narrow viewport behavior */
 @media (max-width: 768px) {
+    #player-view {
+        --lecture-menu-width: min(320px, 88vw);
+    }
     #lecture-menu {
-        width: min(320px, 88vw);
+        width: var(--lecture-menu-width);
     }
     #lecture-menu.hidden {
-        margin-left: calc(-1 * min(320px, 88vw));
+        margin-left: calc(-1 * var(--lecture-menu-width));
     }
 }
 
